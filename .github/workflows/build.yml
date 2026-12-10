@@ -15,7 +15,9 @@ jobs:
         include:
           - os: windows-latest
             name: Windows
-          - os: macos-latest
+          # Intel Mac runner: Apple Silicon runners are often at capacity.
+          # The plugin is still built as a universal binary (Intel + Apple Silicon).
+          - os: macos-15-intel
             name: macOS
           - os: ubuntu-22.04
             name: Linux

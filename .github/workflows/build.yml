@@ -15,10 +15,13 @@ jobs:
         include:
           - os: windows-latest
             name: Windows
-          # Intel Mac runner: Apple Silicon runners are often at capacity.
-          # The plugin is still built as a universal binary (Intel + Apple Silicon).
-          - os: macos-15-intel
+          # Two Mac runner pools (GitHub's Mac capacity is often short).
+          # Both build the same universal plugin (Apple Silicon M1–M5 + Intel);
+          # use whichever finishes first.
+          - os: macos-15
             name: macOS
+          - os: macos-15-intel
+            name: macOS-from-Intel-runner
           - os: ubuntu-22.04
             name: Linux
     runs-on: ${{ matrix.os }}

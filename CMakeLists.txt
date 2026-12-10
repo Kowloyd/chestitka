@@ -1,13 +1,14 @@
 cmake_minimum_required(VERSION 3.22)
 
+# macOS: universal binary (Apple Silicon M1–M5 + Intel). These must be set
+# BEFORE project(), otherwise CMake ignores them. (No effect on Windows/Linux.)
+set(CMAKE_OSX_ARCHITECTURES "arm64;x86_64" CACHE STRING "Universal binary")
+set(CMAKE_OSX_DEPLOYMENT_TARGET "10.13" CACHE STRING "Minimum macOS version")
+
 project(CESTITKA VERSION 1.2.0 LANGUAGES C CXX)
 
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
-if(APPLE)
-    set(CMAKE_OSX_DEPLOYMENT_TARGET "10.13" CACHE STRING "Minimum macOS version")
-    set(CMAKE_OSX_ARCHITECTURES "arm64;x86_64" CACHE STRING "Universal binary")
-endif()
 
 # ------------------------------------------------------------------------------
 # JUCE: use a local checkout if JUCE_DIR is given, otherwise download it.

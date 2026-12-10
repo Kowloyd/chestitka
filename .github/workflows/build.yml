@@ -43,6 +43,18 @@ jobs:
       - name: Test DSP engine
         run: ctest --test-dir build -C Release --output-on-failure
 
+      # Fail the build unless every macOS binary contains Apple Silicon (arm64) AND Intel code
+      - name: Verify universal binary (macOS)
+        if: runner.os == 'macOS'
+        run: |
+          cd build/Cestitka_artefacts/Release
+          for b in VST3/Cestitka.vst3/Contents/MacOS/Cestitka AU/Cestitka.component/Contents/MacOS/Cestitka Standalone/Cestitka.app/Contents/MacOS/Cestitka; do
+            archs=$(lipo -archs "$b")
+            echo "::notice title=Architectures::$b -> $archs"
+            case "$archs" in *arm64*) ;; *) echo "::error::$b has no arm64 code"; exit 1;; esac
+            case "$archs" in *x86_64*) ;; *) echo "::error::$b has no x86_64 code"; exit 1;; esac
+          done
+
       # Ad-hoc signature: required for plugins to load on Apple Silicon Macs
       - name: Sign (macOS, ad-hoc)
         if: runner.os == 'macOS'
@@ -51,6 +63,8 @@ jobs:
           codesign --force --deep --sign - VST3/Cestitka.vst3
           codesign --force --deep --sign - AU/Cestitka.component
           codesign --force --deep --sign - Standalone/Cestitka.app
+          codesign --verify --deep --strict VST3/Cestitka.vst3 AU/Cestitka.component Standalone/Cestitka.app
+          echo "::notice title=Signature::ad-hoc signature verified"
 
       - name: Collect files
         shell: bash

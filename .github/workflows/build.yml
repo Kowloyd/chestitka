@@ -1,0 +1,66 @@
+# Automatski build za Windows i macOS (i Linux).
+# Nakon svakog push-a na GitHub: Actions → zadnji run → Artifacts (dno stranice)
+# → preuzmi "CHESTITKA-macOS" ili "CHESTITKA-Windows".
+name: build
+
+on:
+  push:
+  workflow_dispatch:
+
+jobs:
+  build:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: windows-latest
+            name: Windows
+          - os: macos-latest
+            name: macOS
+          - os: ubuntu-22.04
+            name: Linux
+    runs-on: ${{ matrix.os }}
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Linux dependencies
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libasound2-dev libx11-dev libxcomposite-dev libxcursor-dev \
+            libxext-dev libxinerama-dev libxrandr-dev libxrender-dev libfreetype6-dev \
+            libfontconfig1-dev libgl1-mesa-dev
+
+      - name: Configure
+        run: cmake -B build -DCMAKE_BUILD_TYPE=Release
+
+      - name: Build
+        run: cmake --build build --config Release --parallel 4
+
+      - name: Test DSP engine
+        run: ctest --test-dir build -C Release --output-on-failure
+
+      # Ad-hoc signature: required for plugins to load on Apple Silicon Macs
+      - name: Sign (macOS, ad-hoc)
+        if: runner.os == 'macOS'
+        run: |
+          cd build/Cestitka_artefacts/Release
+          codesign --force --deep --sign - VST3/Cestitka.vst3
+          codesign --force --deep --sign - AU/Cestitka.component
+          codesign --force --deep --sign - Standalone/Cestitka.app
+
+      - name: Collect files
+        shell: bash
+        run: |
+          mkdir -p dist
+          cp -R build/Cestitka_artefacts/Release/VST3/Cestitka.vst3 dist/
+          if [ -d build/Cestitka_artefacts/Release/AU ]; then cp -R build/Cestitka_artefacts/Release/AU/Cestitka.component dist/; fi
+          cp -R build/Cestitka_artefacts/Release/Standalone/* dist/
+          cp INSTALL.md dist/
+
+      - name: Upload
+        uses: actions/upload-artifact@v4
+        with:
+          name: CHESTITKA-${{ matrix.name }}
+          path: dist

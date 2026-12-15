@@ -5,6 +5,7 @@ name: build
 
 on:
   push:
+    branches: ['**']     # version tags are handled by release.yml
   workflow_dispatch:
 
 jobs:

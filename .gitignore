@@ -1,4 +1,7 @@
 build/
+build-*/
+dist/
+pv/
 .DS_Store
 *.user
 .vscode/

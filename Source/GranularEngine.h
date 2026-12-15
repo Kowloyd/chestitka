@@ -415,6 +415,27 @@ public:
         }
     }
 
+    // Snapshot of the playing grains for the GUI visualiser (call on the audio thread).
+    struct GrainView { float ageSeconds, semitones, amplitude, pan; bool reverse; };
+    int snapshot (GrainView* out, int maxCount) const noexcept
+    {
+        int n = 0;
+        const double head = (double) refHead();
+        for (auto& g : grains)
+        {
+            if (! g.active || n >= maxCount) continue;
+            const double phase = g.age * g.invLength;
+            const double win   = 0.5 - 0.5 * std::cos (2.0 * detail::pi * phase);
+            const double pos   = g.start + g.age * g.rate;
+            out[n++] = { (float) ((head - pos) / sr),
+                         (float) (12.0 * std::log2 (std::abs (g.rate))),
+                         (float) (win * g.gain * g.dieGain),
+                         (float) ((g.panR - g.panL) / 1.41421356),
+                         g.rate < 0.0 };
+        }
+        return n;
+    }
+
     // increments every time the scheduler fires (GUI "grain" LED)
     uint32_t spawnCount() const noexcept { return spawnCounter; }
 

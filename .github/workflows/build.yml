@@ -1,6 +1,6 @@
-# Automatski build za Windows i macOS (i Linux).
-# Nakon svakog push-a na GitHub: Actions → zadnji run → Artifacts (dno stranice)
-# → preuzmi "CHESTITKA-macOS" ili "CHESTITKA-Windows".
+# Builds and validates CHESTITKA! on Windows, macOS and Linux.
+# After every push: Actions → latest run → Artifacts (bottom of the page)
+# → download "CHESTITKA-macOS" / "CHESTITKA-Windows".
 name: build
 
 on:
@@ -16,8 +16,7 @@ jobs:
           - os: windows-latest
             name: Windows
           # Two Mac runner pools (GitHub's Mac capacity is often short).
-          # Both build the same universal plugin (Apple Silicon M1–M5 + Intel);
-          # use whichever finishes first.
+          # Both build the same universal plugin (Apple Silicon M1–M5 + Intel).
           - os: macos-15
             name: macOS
           - os: macos-15-intel
@@ -35,46 +34,83 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y libasound2-dev libx11-dev libxcomposite-dev libxcursor-dev \
             libxext-dev libxinerama-dev libxrandr-dev libxrender-dev libfreetype6-dev \
-            libfontconfig1-dev libgl1-mesa-dev
+            libfontconfig1-dev libgl1-mesa-dev xvfb
 
       - name: Configure
-        run: cmake -B build -DCMAKE_BUILD_TYPE=Release
+        run: cmake -B build -DCMAKE_BUILD_TYPE=Release -DCESTITKA_PLUGIN_TESTS=ON
 
       - name: Build
         run: cmake --build build --config Release --parallel 4
 
-      - name: Test DSP engine
+      # ---------------------------------------------------------------- tests
+      - name: DSP engine tests
         run: ctest --test-dir build -C Release --output-on-failure
 
-      # Fail the build unless every macOS binary contains Apple Silicon (arm64) AND Intel code
-      - name: Verify universal binary (macOS)
+      - name: Plugin tests (presets, MIDI, mono/stereo, filters, sync, sample rates, RT safety)
+        shell: bash
+        run: |
+          T=$(find build -type f \( -name CestitkaPluginTest -o -name CestitkaPluginTest.exe \) | head -1)
+          if [ "$RUNNER_OS" = "Linux" ]; then xvfb-run -a "$T"; else "$T"; fi
+
+      # Ad-hoc signature: required for plugins to load on Apple Silicon Macs
+      - name: Verify universal binary and sign (macOS)
         if: runner.os == 'macOS'
         run: |
           cd build/Cestitka_artefacts/Release
-          for b in VST3/Cestitka.vst3/Contents/MacOS/Cestitka AU/Cestitka.component/Contents/MacOS/Cestitka Standalone/Cestitka.app/Contents/MacOS/Cestitka; do
+          M="../../CestitkaMidi_artefacts/Release/AU/Cestitka MIDI.component"
+          for b in VST3/Cestitka.vst3/Contents/MacOS/Cestitka AU/Cestitka.component/Contents/MacOS/Cestitka \
+                   Standalone/Cestitka.app/Contents/MacOS/Cestitka "$M/Contents/MacOS/Cestitka MIDI"; do
             archs=$(lipo -archs "$b")
             echo "::notice title=Architectures::$b -> $archs"
             case "$archs" in *arm64*) ;; *) echo "::error::$b has no arm64 code"; exit 1;; esac
             case "$archs" in *x86_64*) ;; *) echo "::error::$b has no x86_64 code"; exit 1;; esac
           done
-
-      # Ad-hoc signature: required for plugins to load on Apple Silicon Macs
-      - name: Sign (macOS, ad-hoc)
-        if: runner.os == 'macOS'
-        run: |
-          cd build/Cestitka_artefacts/Release
           codesign --force --deep --sign - VST3/Cestitka.vst3
           codesign --force --deep --sign - AU/Cestitka.component
           codesign --force --deep --sign - Standalone/Cestitka.app
-          codesign --verify --deep --strict VST3/Cestitka.vst3 AU/Cestitka.component Standalone/Cestitka.app
-          echo "::notice title=Signature::ad-hoc signature verified"
+          codesign --force --deep --sign - "$M"
+          codesign --verify --deep --strict VST3/Cestitka.vst3 AU/Cestitka.component Standalone/Cestitka.app "$M"
 
+      # Apple's Audio Unit validator: the same check Logic Pro runs when it scans plugins
+      - name: auval (macOS)
+        if: runner.os == 'macOS'
+        run: |
+          mkdir -p ~/Library/Audio/Plug-Ins/Components
+          cp -R build/Cestitka_artefacts/Release/AU/Cestitka.component ~/Library/Audio/Plug-Ins/Components/
+          cp -R "build/CestitkaMidi_artefacts/Release/AU/Cestitka MIDI.component" ~/Library/Audio/Plug-Ins/Components/
+          killall -9 AudioComponentRegistrar || true
+          auval -a | grep -i cstk || true
+          auval -strict -v aufx Ctk1 Cstk     # Cestitka (Audio FX)
+          auval -strict -v aumf Ctk2 Cstk     # Cestitka MIDI (MIDI-controlled effect)
+
+      # Tracktion pluginval, strictest level
+      - name: pluginval
+        shell: bash
+        run: |
+          case "$RUNNER_OS" in
+            Windows) Z=pluginval_Windows.zip ;;
+            macOS)   Z=pluginval_macOS.zip ;;
+            Linux)   Z=pluginval_Linux.zip ;;
+          esac
+          mkdir -p pv && cd pv
+          curl -sSL -o pv.zip "https://github.com/Tracktion/pluginval/releases/latest/download/$Z"
+          unzip -oq pv.zip
+          case "$RUNNER_OS" in
+            Windows) PV=./pluginval.exe ;;
+            macOS)   PV=./pluginval.app/Contents/MacOS/pluginval ;;
+            Linux)   PV="xvfb-run -a ./pluginval" ;;
+          esac
+          $PV --strictness-level 10 --validate-in-process --timeout-ms 600000 \
+              --validate "$GITHUB_WORKSPACE/build/Cestitka_artefacts/Release/VST3/Cestitka.vst3"
+
+      # ---------------------------------------------------------------- package
       - name: Collect files
         shell: bash
         run: |
           mkdir -p dist
           cp -R build/Cestitka_artefacts/Release/VST3/Cestitka.vst3 dist/
           if [ -d build/Cestitka_artefacts/Release/AU ]; then cp -R build/Cestitka_artefacts/Release/AU/Cestitka.component dist/; fi
+          if [ -d build/CestitkaMidi_artefacts/Release/AU ]; then cp -R "build/CestitkaMidi_artefacts/Release/AU/Cestitka MIDI.component" dist/; fi
           cp -R build/Cestitka_artefacts/Release/Standalone/* dist/
           cp INSTALL.md dist/
 

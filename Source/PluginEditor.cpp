@@ -3,196 +3,730 @@
 
 using namespace juce;
 
+namespace
+{
+    const Colour plateTop     { 0xff35383c };   // anthracite faceplate
+    const Colour plateBottom  { 0xff26282b };
+    const Colour wellFill     { 0xff151617 };   // inset fields
+    const Colour textDim      { 0xffa8a296 };
+    const Colour divider      { 0x2ed8c9ae };   // beige, discreet
+
+    String utf8 (const char* s) { return String (CharPointer_UTF8 (s)); }
+
+    void drawScrew (Graphics& g, Point<float> c, float r, float angle)
+    {
+        g.setColour (Colour (0x66000000));
+        g.fillEllipse (c.x - r - 0.5f, c.y - r + 1.0f, r * 2 + 1, r * 2 + 1);
+        g.setGradientFill (ColourGradient (Colour (0xffc4c7cb), c.x - r * 0.4f, c.y - r * 0.6f, Colour (0xff4e5156), c.x + r, c.y + r, true));
+        g.fillEllipse (c.x - r, c.y - r, r * 2, r * 2);
+        g.setColour (Colour (0xaa1a1b1d));
+        const auto d = Point<float> (std::cos (angle), std::sin (angle)) * (r * 0.72f);
+        g.drawLine ({ c - d, c + d }, r * 0.28f);
+        const auto d2 = Point<float> (-d.y, d.x);
+        g.drawLine ({ c - d2, c + d2 }, r * 0.28f);
+    }
+
+    void drawLedLens (Graphics& g, Point<float> c, float r, Colour colour, float level)
+    {
+        if (level > 0.01f)
+        {
+            g.setGradientFill (ColourGradient (colour.withAlpha (0.55f * level), c.x, c.y, colour.withAlpha (0.0f), c.x + r * 3.0f, c.y, true));
+            g.fillEllipse (c.x - r * 3.0f, c.y - r * 3.0f, r * 6.0f, r * 6.0f);
+        }
+        g.setColour (Colour (0xff111213));
+        g.fillEllipse (c.x - r * 1.45f, c.y - r * 1.45f, r * 2.9f, r * 2.9f);
+        const auto off = colour.darker (2.6f).withMultipliedSaturation (0.5f);
+        const auto lit = off.interpolatedWith (colour.brighter (0.25f), level);
+        g.setGradientFill (ColourGradient (lit.brighter (0.6f * level + 0.15f), c.x - r * 0.3f, c.y - r * 0.4f, lit, c.x + r, c.y + r, true));
+        g.fillEllipse (c.x - r, c.y - r, r * 2, r * 2);
+        g.setColour (Colour (0x50ffffff));
+        g.fillEllipse (c.x - r * 0.45f, c.y - r * 0.6f, r * 0.5f, r * 0.38f);
+    }
+}
+
 //==============================================================================
-// PedalKnob
+// MIDI learn helpers
 //==============================================================================
-PedalKnob::PedalKnob (AudioProcessorValueTreeState& state, const String& paramID,
-                      const String& n, bool isSmall, const String& tip)
-    : name (n), small (isSmall)
+bool interceptLearnClick (const MouseEvent& e, LearnHost& host, const String& paramID, Component& c)
+{
+    if (e.mods.isPopupMenu()) { host.showControlMenu (paramID, c); return true; }
+    if (host.isLearnMode())   { host.learnClicked (paramID);      return true; }
+    return false;
+}
+
+void drawLearnState (Graphics& g, Rectangle<float> area, LearnHost& host, const String& paramID)
+{
+    if (host.isLearning (paramID))
+    {
+        const float a = 0.45f + 0.45f * std::sin ((float) host.pulsePhase() * 0.35f);
+        g.setColour (Palette::accent.withAlpha (a));
+        g.drawRoundedRectangle (area.reduced (1.0f), 8.0f, 2.0f);
+    }
+    else if (host.isLearnMode())
+    {
+        g.setColour (Palette::accent.withAlpha (0.25f));
+        g.drawRoundedRectangle (area.reduced (1.0f), 8.0f, 1.0f);
+    }
+
+    if (host.isMapped (paramID))
+    {
+        g.setColour (Palette::accent);
+        g.fillEllipse (area.getRight() - 9.0f, area.getY() + 3.0f, 6.0f, 6.0f);
+    }
+}
+
+//==============================================================================
+// Knob
+//==============================================================================
+void LearnSlider::mouseDown (const MouseEvent& e)
+{
+    consumed = interceptLearnClick (e, host, paramID, *this);
+    if (! consumed) Slider::mouseDown (e);
+}
+void LearnSlider::mouseDrag (const MouseEvent& e)        { if (! consumed) Slider::mouseDrag (e); }
+void LearnSlider::mouseUp (const MouseEvent& e)          { if (! consumed) Slider::mouseUp (e); consumed = false; }
+void LearnSlider::mouseDoubleClick (const MouseEvent& e) { if (! host.isLearnMode()) Slider::mouseDoubleClick (e); }
+
+Knob::Knob (AudioProcessorValueTreeState& state, LearnHost& h, const String& id, const String& n)
+    : slider (h, id), host (h), paramID (id), name (n)
 {
     slider.setSliderStyle (Slider::RotaryHorizontalVerticalDrag);
     slider.setTextBoxStyle (Slider::NoTextBox, false, 0, 0);
+    slider.setPopupDisplayEnabled (false, false, nullptr);   // no floating value bubble
     slider.setRotaryParameters (PedalLookAndFeel::startAngle, PedalLookAndFeel::endAngle, true);
-    slider.setMouseDragSensitivity (small ? 160 : 260);
+    slider.setMouseDragSensitivity (260);
     slider.setVelocityBasedMode (false);
-    slider.setTooltip (tip);
     addAndMakeVisible (slider);
 
-    auto* param = state.getParameter (paramID);
+    auto* param = state.getParameter (id);
     jassert (param != nullptr);
-
-    if (auto* choice = dynamic_cast<AudioParameterChoice*> (param))
-        slider.getProperties().set ("steps", choice->choices.size());
+    if (auto* c = dynamic_cast<AudioParameterChoice*> (param))
+        slider.getProperties().set ("steps", c->choices.size());
     else
         slider.getProperties().set ("steps", 11);
 
-    attachment = std::make_unique<AudioProcessorValueTreeState::SliderAttachment> (state, paramID, slider);
+    attachment = std::make_unique<AudioProcessorValueTreeState::SliderAttachment> (state, id, slider);
     slider.setDoubleClickReturnValue (true, param->convertFrom0to1 (param->getDefaultValue()));
     slider.onValueChange = [this] { repaint(); };
+    slider.onDragStart   = [this] { repaint(); };
+    slider.onDragEnd     = [this] { repaint(); };
 }
 
-void PedalKnob::resized()
+void Knob::resized()
 {
     auto b = getLocalBounds();
-    const int knobSize = small ? 64 : 86;
-    slider.setBounds (b.removeFromTop (knobSize).withSizeKeepingCentre (knobSize, knobSize));
+    slider.setBounds (b.removeFromTop (84).withSizeKeepingCentre (84, 84));
 }
 
-void PedalKnob::paint (Graphics& g)
+void Knob::paint (Graphics& g)
 {
     auto& lf = dynamic_cast<PedalLookAndFeel&> (getLookAndFeel());
     auto b = getLocalBounds().toFloat();
-    b.removeFromTop ((float) slider.getBottom() - (small ? 4.0f : 6.0f));
+    b.removeFromTop ((float) slider.getBottom() - 2.0f);
 
-    g.setColour (Palette::silkscreen);
-    g.setFont (lf.labelFont (small ? 10.0f : 12.0f));
-    g.drawText (name, b.removeFromTop (small ? 14.0f : 17.0f), Justification::centred, false);
+    // fixed positions: name and value never move, appear or disappear
+    g.setColour (Palette::softWhite);
+    g.setFont (lf.labelFont (11.5f));
+    g.drawText (name, b.removeFromTop (16.0f), Justification::centred, false);
 
-    g.setColour (slider.isMouseOverOrDragging() ? Palette::accent : Palette::silkDim);
-    g.setFont (lf.valueFont (small ? 10.0f : 11.0f));
-    g.drawText (slider.getTextFromValue (slider.getValue()), b.removeFromTop (14.0f), Justification::centred, false);
+    g.setColour (slider.isMouseButtonDown() ? Palette::accent : textDim);
+    g.setFont (lf.valueFont (11.0f));
+    g.drawText (slider.getTextFromValue (slider.getValue()), b.removeFromTop (15.0f), Justification::centred, false);
+}
+
+void Knob::paintOverChildren (Graphics& g)
+{
+    drawLearnState (g, getLocalBounds().toFloat(), host, paramID);
 }
 
 //==============================================================================
-// Footswitch / toggle / LED
+// ParamControl and friends
 //==============================================================================
-void Footswitch::paintButton (Graphics& g, bool highlighted, bool down)
+ParamControl::ParamControl (AudioProcessorValueTreeState& state, LearnHost& h, const String& id)
+    : param (*state.getParameter (id)), host (h), paramID (id)
 {
-    const auto b = getLocalBounds().toFloat();
-    const auto c = b.getCentre();
-    const float r = jmin (b.getWidth(), b.getHeight()) * 0.5f - 4.0f;
+    attachment = std::make_unique<ParameterAttachment> (param, [this] (float v) { current = v; repaint(); }, nullptr);
+    attachment->sendInitialUpdate();
+    setMouseCursor (MouseCursor::PointingHandCursor);
+}
 
-    // hex nut
+void ParamControl::mouseDown (const MouseEvent& e)
+{
+    if (! interceptLearnClick (e, host, paramID, *this))
+        clicked (e);
+}
+
+void ParamControl::paintOverChildren (Graphics& g)
+{
+    drawLearnState (g, getLocalBounds().toFloat(), host, paramID);
+}
+
+//------------------------------------------------------------------------------
+Segmented::Segmented (AudioProcessorValueTreeState& s, LearnHost& h, const String& id, StringArray l)
+    : ParamControl (s, h, id), labels (std::move (l)) {}
+
+void Segmented::clicked (const MouseEvent& e)
+{
+    const int n = labels.size();
+    set ((float) jlimit (0, n - 1, (int) ((float) e.x / (float) getWidth() * (float) n)));
+}
+
+void Segmented::paint (Graphics& g)
+{
+    auto& lf = dynamic_cast<PedalLookAndFeel&> (getLookAndFeel());
+    const auto b = getLocalBounds().toFloat();
+    const int n = labels.size();
+    const int sel = roundToInt (value());
+    const float w = b.getWidth() / (float) n;
+
+    g.setColour (wellFill);
+    g.fillRoundedRectangle (b, 6.0f);
+
+    for (int i = 0; i < n; ++i)
+    {
+        auto r = Rectangle<float> (b.getX() + w * (float) i, b.getY(), w, b.getHeight());
+        if (i == sel)
+        {
+            g.setGradientFill (ColourGradient (Palette::accent.brighter (0.12f), r.getX(), r.getY(),
+                                               Palette::accent.darker (0.3f), r.getX(), r.getBottom(), false));
+            g.fillRoundedRectangle (r.reduced (2.5f), 4.5f);
+            g.setColour (Colour (0x33ffffff));
+            g.drawRoundedRectangle (r.reduced (2.5f), 4.5f, 0.8f);
+            g.setColour (Colours::white);
+        }
+        else
+        {
+            if (i > 0)
+            {
+                g.setColour (Colour (0x16ffffff));
+                g.fillRect (r.getX(), r.getY() + 9.0f, 1.0f, r.getHeight() - 18.0f);
+            }
+            g.setColour (textDim);
+        }
+        g.setFont (lf.labelFont (10.5f));
+        g.drawFittedText (labels[i].toUpperCase(), r.reduced (4.0f, 0.0f).toNearestInt(), Justification::centred, 1, 0.8f);
+    }
+
+    g.setColour (Colour (0x66000000));
+    g.drawRoundedRectangle (b.reduced (0.5f), 6.0f, 1.0f);
+}
+
+//------------------------------------------------------------------------------
+ChoiceBox::ChoiceBox (AudioProcessorValueTreeState& s, LearnHost& h, const String& id) : ParamControl (s, h, id) {}
+
+void ChoiceBox::clicked (const MouseEvent&)
+{
+    auto* choice = dynamic_cast<AudioParameterChoice*> (&param);
+    if (choice == nullptr) return;
+
+    PopupMenu m;
+    for (int i = 0; i < choice->choices.size(); ++i)
+        m.addItem (i + 1, choice->choices[i], true, i == roundToInt (value()));
+
+    SafePointer<ChoiceBox> safe (this);
+    m.showMenuAsync (PopupMenu::Options().withTargetComponent (this).withMinimumWidth (getWidth()),
+                     [safe] (int r) { if (safe != nullptr && r > 0) safe->set ((float) (r - 1)); });
+}
+
+void ChoiceBox::paint (Graphics& g)
+{
+    auto& lf = dynamic_cast<PedalLookAndFeel&> (getLookAndFeel());
+    auto b = getLocalBounds().toFloat();
+    g.setColour (wellFill);
+    g.fillRoundedRectangle (b, 6.0f);
+    g.setColour (Colour (0x66000000));
+    g.drawRoundedRectangle (b.reduced (0.5f), 6.0f, 1.0f);
+
+    auto* choice = dynamic_cast<AudioParameterChoice*> (&param);
+    const String text = choice != nullptr ? choice->choices[roundToInt (value())] : String();
+
+    g.setColour (Palette::softWhite);
+    g.setFont (lf.valueFont (12.5f));
+    g.drawFittedText (text, b.reduced (12.0f, 0.0f).withTrimmedRight (18.0f).toNearestInt(), Justification::centredLeft, 1, 0.85f);
+
+    const float cx = b.getRight() - 15.0f, cy = b.getCentreY();
+    Path p;
+    p.addTriangle (cx - 4.5f, cy - 2.5f, cx + 4.5f, cy - 2.5f, cx, cy + 3.0f);
+    g.setColour (Palette::accent);
+    g.fillPath (p);
+}
+
+//------------------------------------------------------------------------------
+ToggleSwitch::ToggleSwitch (AudioProcessorValueTreeState& s, LearnHost& h, const String& id, String off, String on)
+    : ParamControl (s, h, id), offLabel (std::move (off)), onLabel (std::move (on)) {}
+
+void ToggleSwitch::clicked (const MouseEvent&) { set (value() > 0.5f ? 0.0f : 1.0f); }
+
+void ToggleSwitch::paint (Graphics& g)
+{
+    auto& lf = dynamic_cast<PedalLookAndFeel&> (getLookAndFeel());
+    const auto b = getLocalBounds().toFloat();
+    const bool on = value() > 0.5f;
+    const auto c = b.getCentre();
+    const float r = jmin (b.getHeight() * 0.5f, 17.0f);
+
+    // labels: the active side is lit
+    g.setFont (lf.labelFont (10.5f));
+    g.setColour (on ? textDim.withAlpha (0.7f) : Colours::white);
+    g.drawText (offLabel, Rectangle<float> (b.getX(), b.getY(), c.x - r * 2.1f - b.getX(), b.getHeight()), Justification::centredRight);
+    g.setColour (on ? Colours::white : textDim.withAlpha (0.7f));
+    g.drawText (onLabel, Rectangle<float> (c.x + r * 2.1f, b.getY(), b.getRight() - c.x - r * 2.1f, b.getHeight()), Justification::centredLeft);
+
+    // hex nut + threaded bushing
+    Path hex;
+    hex.addPolygon (c, 6, r * 0.72f, 0.0f);
+    g.setColour (Colour (0x66000000));
+    g.fillPath (hex, AffineTransform::translation (0.0f, 1.5f));
+    g.setGradientFill (ColourGradient (Colour (0xffc9ccd0), c.x, c.y - r * 0.7f, Colour (0xff5a5e63), c.x, c.y + r * 0.7f, false));
+    g.fillPath (hex);
+    g.setGradientFill (ColourGradient (Colour (0xff8d9196), c.x, c.y - r * 0.4f, Colour (0xff3d4044), c.x, c.y + r * 0.4f, false));
+    g.fillEllipse (c.x - r * 0.42f, c.y - r * 0.42f, r * 0.84f, r * 0.84f);
+
+    // bat lever pointing at the active side
+    const float dir = on ? 1.0f : -1.0f;
+    const Point<float> tip (c.x + dir * r * 1.25f, c.y - r * 0.12f);
+    g.setColour (Colour (0x70000000));
+    g.drawLine ({ c.translated (1.5f, 2.0f), tip.translated (1.5f, 2.0f) }, r * 0.26f);
+    g.setGradientFill (ColourGradient (Colour (0xfff1f2f4), c.x, c.y - r * 0.2f, Colour (0xff7c8085), c.x, c.y + r * 0.2f, false));
+    g.drawLine ({ c, tip }, r * 0.24f);
+    g.fillEllipse (tip.x - r * 0.21f, tip.y - r * 0.21f, r * 0.42f, r * 0.42f);
+}
+
+//------------------------------------------------------------------------------
+FootSwitch::FootSwitch (AudioProcessorValueTreeState& s, LearnHost& h, const String& id, String l, Colour c, bool inv)
+    : ParamControl (s, h, id), label (std::move (l)), led (c), inverted (inv) {}
+
+void FootSwitch::clicked (const MouseEvent&)
+{
+    pressed = true;
+    set (value() > 0.5f ? 0.0f : 1.0f);
+}
+
+void FootSwitch::paint (Graphics& g)
+{
+    auto& lf = dynamic_cast<PedalLookAndFeel&> (getLookAndFeel());
+    const auto b = getLocalBounds().toFloat();
+    const bool on = (value() > 0.5f) != inverted;
+
+    drawLedLens (g, { b.getCentreX(), b.getY() + 22.0f }, 7.0f, led, on ? 1.0f : 0.0f);
+
+    // stomp switch: hex nut, threaded collar, domed cap
+    const Point<float> c (b.getCentreX(), b.getY() + 104.0f);
+    const float r = 48.0f;
     Path hex;
     hex.addPolygon (c, 6, r, MathConstants<float>::pi / 6.0f);
-    DropShadow (Colour (0x99000000), 10, { 0, 4 }).drawForPath (g, hex);
-    g.setGradientFill (ColourGradient (Colour (0xffb9bdc2), c.x, c.y - r, Colour (0xff55595e), c.x, c.y + r, false));
+    DropShadow (Colour (0x99000000), 14, { 0, 5 }).drawForPath (g, hex);
+    g.setGradientFill (ColourGradient (Colour (0xffbec2c6), c.x, c.y - r, Colour (0xff4f5358), c.x, c.y + r, false));
     g.fillPath (hex);
     g.setColour (Colour (0x55000000));
     g.strokePath (hex, PathStrokeType (1.0f));
 
-    // threaded collar
     const float rc = r * 0.74f;
-    g.setGradientFill (ColourGradient (Colour (0xff6b6f74), c.x, c.y - rc, Colour (0xff2c2e31), c.x, c.y + rc, false));
+    g.setGradientFill (ColourGradient (Colour (0xff6d7176), c.x, c.y - rc, Colour (0xff2b2d30), c.x, c.y + rc, false));
     g.fillEllipse (c.x - rc, c.y - rc, rc * 2, rc * 2);
+    g.setColour (Colour (0x22ffffff));
+    for (float k = 0.86f; k < 0.99f; k += 0.04f)
+        g.drawEllipse (c.x - rc * k, c.y - rc * k, rc * 2 * k, rc * 2 * k, 0.6f);
 
-    // dome (pressed = slightly smaller and darker)
-    const float rd = rc * (down ? 0.80f : 0.84f);
-    ColourGradient dome (Colour (0xfff2f3f5), c.x - rd * 0.35f, c.y - rd * 0.45f,
-                         Colour (0xff6f7379), c.x + rd * 0.6f, c.y + rd * 0.9f, true);
-    if (down) dome.multiplyOpacity (0.85f);
+    const float rd = rc * (pressed ? 0.80f : 0.84f);
+    ColourGradient dome (Colour (0xfff4f5f7), c.x - rd * 0.35f, c.y - rd * 0.45f, Colour (0xff6c7076), c.x + rd * 0.6f, c.y + rd * 0.9f, true);
+    if (pressed) dome.multiplyOpacity (0.85f);
     g.setGradientFill (dome);
     g.fillEllipse (c.x - rd, c.y - rd, rd * 2, rd * 2);
     g.setColour (Colour (0x40000000));
     g.drawEllipse (c.x - rd, c.y - rd, rd * 2, rd * 2, 1.0f);
 
-    if (highlighted)
-    {
-        g.setColour (Palette::accent.withAlpha (0.35f));
-        g.drawEllipse (c.x - rc - 1, c.y - rc - 1, rc * 2 + 2, rc * 2 + 2, 1.2f);
-    }
+    g.setColour (on ? Colours::white : Palette::softWhite.withAlpha (0.8f));
+    g.setFont (lf.brandSemi (14.0f));
+    const String shown = inverted && ! on ? String ("BYPASS") : label;
+    g.drawText (shown, Rectangle<float> (b.getX(), c.y + r + 12.0f, b.getWidth(), 20.0f), Justification::centred, false);
 }
 
-void MiniToggle::paintButton (Graphics& g, bool highlighted, bool)
-{
-    const auto b = getLocalBounds().toFloat();
-    const auto c = b.getCentre();
-    const float r = jmin (b.getWidth(), b.getHeight()) * 0.5f;
-
-    // nut
-    g.setGradientFill (ColourGradient (Colour (0xffa9adb2), c.x, c.y - r * 0.5f, Colour (0xff4a4d51), c.x, c.y + r * 0.5f, false));
-    g.fillEllipse (c.x - r * 0.42f, c.y - r * 0.42f, r * 0.84f, r * 0.84f);
-
-    // bat lever points at the active label: up = FREE, down = SYNC
-    const float dir = getToggleState() ? 1.0f : -1.0f;
-    const Point<float> tip (c.x, c.y + dir * r * 0.92f);
-    g.setColour (Colour (0x66000000));
-    g.drawLine ({ c.translated (1.5f, 1.5f), tip.translated (1.5f, 1.5f) }, r * 0.22f);
-    g.setGradientFill (ColourGradient (Colour (0xffe6e8eb), c.x - r * 0.1f, c.y, Colour (0xff8a8e93), c.x + r * 0.1f, c.y, false));
-    g.drawLine ({ c, tip }, r * 0.2f);
-    g.fillEllipse (tip.x - r * 0.16f, tip.y - r * 0.16f, r * 0.32f, r * 0.32f);
-
-    if (highlighted)
-    {
-        g.setColour (Palette::accent.withAlpha (0.35f));
-        g.drawEllipse (b.reduced (1.0f), 1.0f);
-    }
-}
-
+//------------------------------------------------------------------------------
 void Led::paint (Graphics& g)
 {
     const auto b = getLocalBounds().toFloat();
-    const auto c = b.getCentre();
-    const float r = jmin (b.getWidth(), b.getHeight()) * 0.5f;
-    const float rl = r * 0.34f;
+    drawLedLens (g, b.getCentre(), jmin (b.getWidth(), b.getHeight()) * 0.2f, colour, level);
+}
 
-    if (level > 0.01f)
+void MetalButton::paintButton (Graphics& g, bool highlighted, bool down)
+{
+    auto& lf = dynamic_cast<PedalLookAndFeel&> (getLookAndFeel());
+    auto b = getLocalBounds().toFloat().reduced (1.0f);
+
+    g.setColour (Colour (0x80000000));
+    g.fillRoundedRectangle (b.translated (0.0f, 1.5f), 5.0f);
+    const auto top = down ? Colour (0xff6f7378) : Colour (highlighted ? 0xffa3a7ac : 0xff92969b);
+    const auto bot = down ? Colour (0xff45484c) : Colour (0xff55595e);
+    g.setGradientFill (ColourGradient (top, b.getX(), b.getY(), bot, b.getX(), b.getBottom(), false));
+    g.fillRoundedRectangle (b, 5.0f);
+    g.setColour (Colour (0x50ffffff));
+    g.drawLine (b.getX() + 4.0f, b.getY() + 1.0f, b.getRight() - 4.0f, b.getY() + 1.0f, 1.0f);
+    g.setColour (Colour (0x99000000));
+    g.drawRoundedRectangle (b, 5.0f, 1.0f);
+
+    g.setColour (Colour (0xff17181a));
+    g.setFont (lf.labelFont (getButtonText().length() <= 1 ? 13.0f : 10.0f));
+    g.drawText (getButtonText(), b, Justification::centred, false);
+}
+
+void LearnButton::paintButton (Graphics& g, bool highlighted, bool down)
+{
+    const auto b = getLocalBounds().toFloat();
+    const auto c = b.getCentre();
+    const float r = jmin (b.getWidth(), b.getHeight()) * 0.5f - 2.0f;
+
+    const float lvl = active ? jmax (0.35f, glow) : glow * 0.6f;
+    if (lvl > 0.01f)
     {
-        ColourGradient glow (colour.withAlpha (0.55f * level), c.x, c.y, colour.withAlpha (0.0f), c.x + r, c.y, true);
-        g.setGradientFill (glow);
-        g.fillEllipse (b);
+        g.setGradientFill (ColourGradient (Palette::accent.withAlpha (0.5f * lvl), c.x, c.y, Palette::accent.withAlpha (0.0f), c.x + r * 1.5f, c.y, true));
+        g.fillEllipse (c.x - r * 1.5f, c.y - r * 1.5f, r * 3.0f, r * 3.0f);
+    }
+    g.setColour (Colour (0xff111213));
+    g.fillEllipse (c.x - r, c.y - r, r * 2, r * 2);
+    g.setColour (lvl > 0.01f ? Palette::accent.interpolatedWith (Colours::white, 0.25f * lvl) : Palette::accent.darker (2.5f));
+    g.drawEllipse (c.x - r * 0.86f, c.y - r * 0.86f, r * 1.72f, r * 1.72f, r * 0.14f);
+
+    const float rc = r * (down ? 0.62f : 0.66f);
+    g.setGradientFill (ColourGradient (Colour (highlighted ? 0xfff4f5f7 : 0xffdfe1e4), c.x - rc * 0.3f, c.y - rc * 0.5f,
+                                       Colour (0xff60646a), c.x + rc * 0.5f, c.y + rc, true));
+    g.fillEllipse (c.x - rc, c.y - rc, rc * 2, rc * 2);
+    g.setColour (Colour (0x50000000));
+    g.drawEllipse (c.x - rc, c.y - rc, rc * 2, rc * 2, 1.0f);
+}
+
+//==============================================================================
+// Grain view
+//==============================================================================
+void GrainView::update()
+{
+    auto& d = proc.grainDisplay;
+    const int n = d.count.load (std::memory_order_acquire);
+    dots.clear();
+    for (int i = 0; i < n; ++i)
+    {
+        auto& it = d.items[(size_t) i];
+        dots.push_back ({ it.age.load (std::memory_order_relaxed), it.semis.load (std::memory_order_relaxed),
+                          it.amp.load (std::memory_order_relaxed), it.pan.load (std::memory_order_relaxed),
+                          it.reverse.load (std::memory_order_relaxed) });
+    }
+    frozen = d.frozen.load();
+    repaint();
+}
+
+void GrainView::paint (Graphics& g)
+{
+    auto& lf = dynamic_cast<PedalLookAndFeel&> (getLookAndFeel());
+    const auto b = getLocalBounds().toFloat();
+
+    g.setColour (wellFill);
+    g.fillRoundedRectangle (b, 8.0f);
+    g.setColour (frozen ? Palette::ledFreeze.withAlpha (0.6f) : Colour (0x66000000));
+    g.drawRoundedRectangle (b.reduced (0.5f), 8.0f, frozen ? 1.4f : 1.0f);
+
+    auto plot = b.reduced (14.0f, 12.0f).withTrimmedBottom (12.0f).withTrimmedTop (12.0f).withTrimmedRight (24.0f);
+    constexpr float maxAge = 3.0f;
+    auto xFor = [&] (float age) { return plot.getRight() - std::sqrt (jlimit (0.0f, 1.0f, age / maxAge)) * plot.getWidth(); };
+    auto yFor = [&] (float semis) { return plot.getCentreY() - jlimit (-12.0f, 12.0f, semis) / 12.0f * plot.getHeight() * 0.5f; };
+
+    g.setFont (lf.labelFont (8.5f));
+    for (float t : { 0.0f, 0.1f, 0.5f, 1.0f, 2.0f, 3.0f })
+    {
+        const float x = xFor (t);
+        g.setColour (Colour (0x10ffffff));
+        g.fillRect (x, plot.getY(), 1.0f, plot.getHeight());
+        g.setColour (Colour (0x55ffffff));
+        g.drawText (t <= 0.0f ? String ("NOW") : String (t, t < 1.0f ? 1 : 0) + "s",
+                    Rectangle<float> (x - 20.0f, plot.getBottom() + 2.0f, 40.0f, 10.0f), Justification::centred);
+    }
+    g.setColour (Colour (0x0cffffff));
+    g.fillRect (plot.getX(), yFor (12.0f), plot.getWidth(), 1.0f);
+    g.fillRect (plot.getX(), yFor (-12.0f), plot.getWidth(), 1.0f);
+    g.setColour (Colour (0x1affffff));
+    g.fillRect (plot.getX(), plot.getCentreY(), plot.getWidth(), 1.0f);
+    g.setColour (Colour (0x44ffffff));
+    g.drawText ("+12", Rectangle<float> (plot.getRight() + 4.0f, yFor (12.0f) - 5.0f, 22.0f, 10.0f), Justification::left);
+    g.drawText ("0",   Rectangle<float> (plot.getRight() + 4.0f, plot.getCentreY() - 5.0f, 22.0f, 10.0f), Justification::left);
+    g.drawText ("-12", Rectangle<float> (plot.getRight() + 4.0f, yFor (-12.0f) - 5.0f, 22.0f, 10.0f), Justification::left);
+
+    for (auto& d : dots)
+    {
+        const float x = xFor (d.age);
+        const float y = yFor (d.semis) + d.pan * 6.0f;
+        const float a = jlimit (0.0f, 1.0f, d.amp);
+        const auto col = d.reverse ? Palette::ledFreeze : Palette::accent;
+        const float r = 3.0f + 6.0f * a;
+        g.setGradientFill (ColourGradient (col.withAlpha (0.55f * a), x, y, col.withAlpha (0.0f), x + r * 2.6f, y, true));
+        g.fillEllipse (x - r * 2.6f, y - r * 2.6f, r * 5.2f, r * 5.2f);
+        g.setColour (col.brighter (0.4f).withAlpha (0.35f + 0.65f * a));
+        g.fillEllipse (x - r * 0.5f, y - r * 0.5f, r, r);
     }
 
-    // bezel
-    g.setColour (Colour (0xff141516));
-    g.fillEllipse (c.x - rl * 1.45f, c.y - rl * 1.45f, rl * 2.9f, rl * 2.9f);
-
-    // lens
-    const auto off = colour.darker (2.6f).withMultipliedSaturation (0.5f);
-    const auto lit = off.interpolatedWith (colour.brighter (0.25f), level);
-    ColourGradient lens (lit.brighter (0.6f * level + 0.15f), c.x - rl * 0.3f, c.y - rl * 0.4f, lit, c.x + rl, c.y + rl, true);
-    g.setGradientFill (lens);
-    g.fillEllipse (c.x - rl, c.y - rl, rl * 2, rl * 2);
-    g.setColour (Colour (0x55ffffff));
-    g.fillEllipse (c.x - rl * 0.45f, c.y - rl * 0.6f, rl * 0.5f, rl * 0.38f);
+    g.setColour (frozen ? Palette::ledFreeze : textDim);
+    g.setFont (lf.labelFont (9.0f));
+    g.drawText (frozen ? utf8 ("GRAINS  \xc2\xb7  FROZEN") : String ("GRAINS"), b.reduced (14.0f, 7.0f).withHeight (12.0f), Justification::topLeft);
 }
 
 //==============================================================================
-// PedalFace
+// Preset display
 //==============================================================================
-namespace
+PresetBar::PresetBar (CestitkaProcessor& p, PedalLookAndFeel& l) : proc (p), lnf (l)
 {
-    const Rectangle<float> enclosureBounds { 22.0f, 40.0f, 416.0f, 732.0f };
+    for (auto* b : { &bank, &prev, &next, &save }) addAndMakeVisible (b);
+    userBank = proc.presets->isUser (proc.presets->getCurrent());
+    lastSaved = proc.presets->savedCounter.load();
 
+    prev.onClick = [this] { if (! proc.presets->stepInBank (userBank, -1)) flash ("USER BANK IS EMPTY"); };
+    next.onClick = [this] { if (! proc.presets->stepInBank (userBank, +1)) flash ("USER BANK IS EMPTY"); };
+    save.onClick = [this] { quickSave(); };
+    bank.onClick = [this]
+    {
+        auto& pm = *proc.presets;
+        pm.refresh();
+        if (! userBank && pm.numUser() == 0) { flash ("USER BANK IS EMPTY - SAVE A PRESET"); return; }
+        userBank = ! userBank;
+        pm.load (userBank ? PresetManager::numFactory() : 0);
+        repaint();
+    };
 }
 
-PedalFace::PedalFace (CestitkaProcessor& p, PedalLookAndFeel& l)
+void PresetBar::resized()
+{
+    auto b = getLocalBounds();
+    bank.setBounds (b.removeFromLeft (70).reduced (0, 7));
+    save.setBounds (b.removeFromRight (70).reduced (0, 7));
+    b.removeFromLeft (10); b.removeFromRight (10);
+    prev.setBounds (b.removeFromLeft (34).reduced (0, 7));
+    next.setBounds (b.removeFromRight (34).reduced (0, 7));
+    b.removeFromLeft (8); b.removeFromRight (8);
+    display = b.reduced (0, 3);
+}
+
+void PresetBar::flash (const String& message)
+{
+    flashText = message;
+    flashFrames = 45;   // ~1.5 s at 30 fps
+    repaint();
+}
+
+void PresetBar::tick()
+{
+    auto& pm = *proc.presets;
+    if (pm.savedCounter.load() != lastSaved) { lastSaved = pm.savedCounter.load(); flash ("SAVED"); }
+    if (pm.getCurrent() != lastPreset)
+    {
+        lastPreset = pm.getCurrent();
+        userBank = pm.isUser (lastPreset);
+        loadFlash = 12;
+    }
+    if (flashFrames > 0) --flashFrames;
+    if (loadFlash > 0) --loadFlash;
+    repaint (display.expanded (4));
+}
+
+void PresetBar::paint (Graphics& g)
+{
+    auto r = display.toFloat();
+
+    // bezel + glass
+    g.setColour (Colour (0xff0a0a0b));
+    g.fillRoundedRectangle (r.expanded (3.0f), 7.0f);
+    g.setGradientFill (ColourGradient (Colour (0xff6a6e73), r.getX(), r.getY() - 3.0f, Colour (0xff2a2c2f), r.getX(), r.getBottom() + 3.0f, false));
+    g.drawRoundedRectangle (r.expanded (3.0f), 7.0f, 1.2f);
+    g.setGradientFill (ColourGradient (Colour (0xff1a1410), r.getX(), r.getY(), Colour (0xff0d0b09), r.getX(), r.getBottom(), false));
+    g.fillRoundedRectangle (r, 5.0f);
+
+    auto& pm = *proc.presets;
+    const int idx = pm.getCurrent();
+    const auto amber = Colour (0xffffb36a);
+    const float boost = (float) loadFlash / 12.0f;
+    auto text = r.reduced (14.0f, 0.0f);
+
+    auto glowText = [&] (const String& t, Rectangle<float> area, const Font& f, Justification j, float alpha)
+    {
+        g.setFont (f);
+        g.setColour (amber.withAlpha (0.16f * alpha));
+        for (auto o : { Point<float> (-1, 0), Point<float> (1, 0), Point<float> (0, -1), Point<float> (0, 1) })
+            g.drawText (t, area.translated (o.x, o.y), j, false);
+        g.setColour (amber.interpolatedWith (Colours::white, 0.35f * boost).withAlpha (alpha));
+        g.drawText (t, area, j, false);
+    };
+
+    const String tag = pm.isUser (idx) ? String ("USER ") + String (idx - PresetManager::numFactory() + 1).paddedLeft ('0', 2)
+                                       : String ("FACT ") + String (idx + 1).paddedLeft ('0', 2);
+    glowText (tag, text.removeFromLeft (70.0f), lnf.labelFont (10.5f), Justification::centredLeft, 0.85f);
+
+    String status = pm.isDirty() ? String ("EDITED") : String();
+    if (flashFrames > 0 && flashText == "SAVED") status = "SAVED";
+    glowText (status, text.removeFromRight (60.0f), lnf.labelFont (10.0f), Justification::centredRight, 0.8f);
+
+    const String main = (flashFrames > 0 && flashText != "SAVED") ? flashText : pm.getCurrentName().toUpperCase();
+    glowText (main, text, lnf.brandSemi (main.length() > 22 ? 13.0f : 16.0f), Justification::centred, 1.0f);
+
+    g.setColour (Colour (0x0d000000));
+    for (float y = r.getY() + 1.0f; y < r.getBottom(); y += 2.0f)
+        g.fillRect (r.getX(), y, r.getWidth(), 1.0f);
+    g.setGradientFill (ColourGradient (Colour (0x14ffffff), r.getX(), r.getY(), Colour (0x00ffffff), r.getX(), r.getCentreY(), false));
+    g.fillRoundedRectangle (r.reduced (1.0f), 5.0f);
+}
+
+void PresetBar::mouseDown (const MouseEvent& e)
+{
+    if (display.contains (e.getPosition()))
+        showMenu();
+}
+
+void PresetBar::showMenu()
+{
+    auto& pm = *proc.presets;
+    pm.refresh();
+    const int cur = pm.getCurrent();
+
+    PopupMenu factory, user;
+    for (int i = 0; i < PresetManager::numFactory(); ++i)
+        factory.addItem (i + 1, String (i + 1).paddedLeft ('0', 2) + "   " + pm.getName (i), true, i == cur);
+    if (pm.numUser() == 0)
+        user.addItem (-1, "(no user presets yet)", false);
+    for (int i = PresetManager::numFactory(); i < pm.numTotal(); ++i)
+        user.addItem (i + 1, String (i - PresetManager::numFactory() + 1).paddedLeft ('0', 2) + "   " + pm.getName (i), true, i == cur);
+
+    PopupMenu m;
+    m.addSectionHeader ("PRESETS");
+    m.addSubMenu ("Factory bank", factory, true, nullptr, cur < PresetManager::numFactory());
+    m.addSubMenu ("User bank", user, true, nullptr, pm.isUser (cur));
+    m.addSeparator();
+    m.addItem (10001, pm.isUser (cur) ? "Save (overwrite \"" + pm.getCurrentName() + "\")" : String ("Save..."));
+    m.addItem (10002, "Save As...");
+    m.addItem (10005, "Rename \"" + pm.getCurrentName() + "\"...", pm.isUser (cur));
+    m.addItem (10003, "Delete \"" + pm.getCurrentName() + "\"", pm.isUser (cur));
+    m.addSeparator();
+    m.addItem (10004, "Open user presets folder");
+
+    SafePointer<PresetBar> safe (this);
+    m.showMenuAsync (PopupMenu::Options().withTargetComponent (this), [safe] (int r)
+    {
+        if (safe == nullptr || r == 0) return;
+        auto& p = *safe->proc.presets;
+        if (r > 0 && r <= p.numTotal()) p.load (r - 1);
+        else if (r == 10001) safe->quickSave();
+        else if (r == 10002) safe->saveAs();
+        else if (r == 10005) safe->rename (p.getCurrent());
+        else if (r == 10003) safe->confirmDelete (p.getCurrent());
+        else if (r == 10004) p.getUserFolder().startAsProcess();
+        safe->repaint();
+    });
+}
+
+void PresetBar::quickSave()
+{
+    auto& pm = *proc.presets;
+    if (pm.isUser (pm.getCurrent())) pm.saveUser (pm.getCurrentName());
+    else saveAs();
+}
+
+void PresetBar::saveAs()
+{
+    auto* w = new AlertWindow ("Save preset", "Name for your preset (it goes to the USER bank):", MessageBoxIconType::NoIcon);
+    w->setLookAndFeel (&lnf);
+    w->addTextEditor ("name", proc.presets->isUser (proc.presets->getCurrent()) ? proc.presets->getCurrentName() : String(), {});
+    w->addButton ("Save", 1, KeyPress (KeyPress::returnKey));
+    w->addButton ("Cancel", 0, KeyPress (KeyPress::escapeKey));
+
+    SafePointer<PresetBar> safe (this);
+    w->enterModalState (true, ModalCallbackFunction::create ([safe, w] (int result)
+    {
+        const auto name = w->getTextEditorContents ("name").trim();
+        if (safe == nullptr || result != 1 || name.isEmpty()) return;
+        auto& pm = *safe->proc.presets;
+
+        auto doSave = [safe, name]
+        {
+            if (safe == nullptr) return;
+            if (! safe->proc.presets->saveUser (name))
+                AlertWindow::showMessageBoxAsync (MessageBoxIconType::WarningIcon, "Save preset", "The preset could not be saved.");
+        };
+
+        if (pm.userPresetExists (name) && name != pm.getCurrentName())
+            AlertWindow::showOkCancelBox (MessageBoxIconType::QuestionIcon, "Save preset",
+                                          "\"" + name + "\" already exists. Overwrite it?", "Overwrite", "Cancel", nullptr,
+                                          ModalCallbackFunction::create ([doSave] (int ok) { if (ok == 1) doSave(); }));
+        else
+            doSave();
+    }), true);
+}
+
+void PresetBar::rename (int index)
+{
+    auto& pm = *proc.presets;
+    if (! pm.isUser (index)) return;
+    auto* w = new AlertWindow ("Rename preset", "New name:", MessageBoxIconType::NoIcon);
+    w->setLookAndFeel (&lnf);
+    w->addTextEditor ("name", pm.getName (index), {});
+    w->addButton ("Rename", 1, KeyPress (KeyPress::returnKey));
+    w->addButton ("Cancel", 0, KeyPress (KeyPress::escapeKey));
+
+    SafePointer<PresetBar> safe (this);
+    w->enterModalState (true, ModalCallbackFunction::create ([safe, w, index] (int result)
+    {
+        const auto name = w->getTextEditorContents ("name").trim();
+        if (safe == nullptr || result != 1 || name.isEmpty()) return;
+        if (safe->proc.presets->renameUser (index, name)) safe->flash ("RENAMED");
+        else AlertWindow::showMessageBoxAsync (MessageBoxIconType::WarningIcon, "Rename preset",
+                                               "A preset called \"" + name + "\" already exists, or the file could not be renamed.");
+    }), true);
+}
+
+void PresetBar::confirmDelete (int index)
+{
+    auto& pm = *proc.presets;
+    if (! pm.isUser (index)) return;
+    SafePointer<PresetBar> safe (this);
+    AlertWindow::showOkCancelBox (MessageBoxIconType::QuestionIcon, "Delete preset",
+                                  "Delete \"" + pm.getName (index) + "\"?", "Delete", "Cancel", nullptr,
+                                  ModalCallbackFunction::create ([safe, index] (int ok)
+                                  {
+                                      if (safe != nullptr && ok == 1 && safe->proc.presets->deleteUser (index))
+                                          safe->flash ("DELETED");
+                                  }));
+}
+
+//==============================================================================
+// Main panel
+//==============================================================================
+MainPanel::MainPanel (CestitkaProcessor& p, PedalLookAndFeel& l)
     : proc (p), lnf (l),
-      delay    (p.apvts, ParamID::delay,    "DELAY",    false, "Delay time - where the grains are taken from (0 - 2.5 s)"),
-      division (p.apvts, ParamID::division, "DELAY",    false, "Delay time as a note division of the host tempo"),
-      grain    (p.apvts, ParamID::grain,    "GRAIN",    false, "Grain size (5 - 500 ms)"),
-      density  (p.apvts, ParamID::density,  "DENSITY",  false, "How many grains are started per second"),
-      pitch    (p.apvts, ParamID::pitch,    "PITCH",    false, "Grain pitch (+/- 12 semitones). In RANDOM PITCH and PITCH LFO modes this is the range"),
-      mod      (p.apvts, ParamID::mod,      "MOD",      false, "Mode-dependent: randomness, LFO rate, detune amount or texture"),
-      feedback (p.apvts, ParamID::feedback, "FEEDBACK", false, "Amount of repeats. Full clockwise = endless, held by a soft limiter"),
-      tone     (p.apvts, ParamID::tone,     "TONE",     false, "Low-pass filter in the feedback path - darker repeats to the left"),
-      blend    (p.apvts, ParamID::blend,    "BLEND",    false, "Dry / wet (equal-power: even loudness across the knob)"),
-      mode     (p.apvts, ParamID::mode,     "MODE",     true,  "Random · Density · LFO · Random Pitch · Reverse · Detune · Pitch Density · Pitch LFO"),
-      quant    (p.apvts, ParamID::quant,    "QUANTIZE", true,  "Pitch quantization"),
-      fbType   (p.apvts, ParamID::fbType,   "FB TYPE",  true,  "Reprocess: repeats are granulated again · Post: clean echo of the grains · Ping-Pong · Grain Repeat: stuttering grains"),
-      spread   (p.apvts, ParamID::spread,   "SPREAD",   true,  "Random stereo placement of the grains")
+      delay    (p.apvts, *this, ParamID::delay,    "DELAY"),
+      division (p.apvts, *this, ParamID::division, "DELAY"),
+      grain    (p.apvts, *this, ParamID::grain,    "GRAIN"),
+      density  (p.apvts, *this, ParamID::density,  "DENSITY"),
+      pitch    (p.apvts, *this, ParamID::pitch,    "PITCH"),
+      mod      (p.apvts, *this, ParamID::mod,      "MOD"),
+      feedback (p.apvts, *this, ParamID::feedback, "FEEDBACK"),
+      tone     (p.apvts, *this, ParamID::tone,     "TONE"),
+      loCut    (p.apvts, *this, ParamID::loCut,    "LO CUT"),
+      hiCut    (p.apvts, *this, ParamID::hiCut,    "HI CUT"),
+      blend    (p.apvts, *this, ParamID::blend,    "BLEND"),
+      spread   (p.apvts, *this, ParamID::spread,   "SPREAD"),
+      mode     (p.apvts, *this, ParamID::mode, Choices::modes()),
+      quant    (p.apvts, *this, ParamID::quant),
+      fbType   (p.apvts, *this, ParamID::fbType),
+      sync     (p.apvts, *this, ParamID::sync,   "FREE", "SYNC"),
+      stereo   (p.apvts, *this, ParamID::stereo, "MONO", "STEREO"),
+      freezeSwitch (p.apvts, *this, ParamID::freeze, "FREEZE", Palette::ledFreeze, false),
+      onSwitch     (p.apvts, *this, ParamID::bypass, "ON", Palette::ledOn, true),
+      grainView (p), presetBar (p, l)
 {
-    for (auto* k : { &delay, &division, &grain, &density, &pitch, &mod, &feedback, &tone, &blend,
-                     &mode, &quant, &fbType, &spread })
-        addAndMakeVisible (k);
+    for (Component* c : std::initializer_list<Component*> { &delay, &division, &grain, &density, &pitch, &mod, &feedback,
+                                                           &tone, &loCut, &hiCut, &blend, &spread, &mode, &quant, &fbType,
+                                                           &sync, &stereo, &freezeSwitch, &onSwitch, &grainView, &presetBar,
+                                                           &midiInLed, &midiOutLed, &grainLed,
+                                                           &learnButton, &midiButton, &zoomButton })
+        addAndMakeVisible (c);
 
-    freezeSwitch.setTooltip ("FREEZE - hold the sound that is in the buffer");
-    bypassSwitch.setTooltip ("ON / OFF (trails ring out when switched off)");
-    syncToggle.setTooltip ("SYNC - delay time follows the host tempo");
+    midiButton.onClick  = [this] { showMidiMenu(); };
+    learnButton.onClick = [this] { setLearnMode (! learnMode); };
+    zoomButton.onClick  = [this] { showZoomMenu(); };
 
-    addAndMakeVisible (freezeSwitch);
-    addAndMakeVisible (bypassSwitch);
-    addAndMakeVisible (syncToggle);
-    addAndMakeVisible (freezeLed);
-    addAndMakeVisible (onLed);
-    addAndMakeVisible (grainLed);
-
-    freezeAtt = std::make_unique<BA> (p.apvts, ParamID::freeze, freezeSwitch);
-    bypassAtt = std::make_unique<BA> (p.apvts, ParamID::bypass, bypassSwitch);
-    syncAtt   = std::make_unique<BA> (p.apvts, ParamID::sync,   syncToggle);
-
-   #if __has_include("BinaryData.h")
-    // optional logo: compiled in when Resources/logo.png is listed in CMakeLists.txt
     for (int i = 0; i < BinaryData::namedResourceListSize; ++i)
         if (String (BinaryData::originalFilenames[i]) == "logo.png")
         {
@@ -200,9 +734,8 @@ PedalFace::PedalFace (CestitkaProcessor& p, PedalLookAndFeel& l)
             if (auto* data = BinaryData::getNamedResource (BinaryData::namedResourceList[i], size))
                 logo = ImageCache::getFromMemory (data, size);
         }
-   #endif
 
-    // powder-coat texture, made once
+    // fine powder-coat texture, generated once
     texture = Image (Image::ARGB, baseW, baseH, true);
     {
         Random rnd (0xC357);
@@ -211,7 +744,7 @@ PedalFace::PedalFace (CestitkaProcessor& p, PedalLookAndFeel& l)
             for (int x = 0; x < baseW; ++x)
             {
                 const auto v = (uint8) rnd.nextInt (256);
-                bd.setPixelColour (x, y, Colour (v, v, v, (uint8) 14));
+                bd.setPixelColour (x, y, Colour (v, v, v, (uint8) 12));
             }
     }
 
@@ -219,258 +752,366 @@ PedalFace::PedalFace (CestitkaProcessor& p, PedalLookAndFeel& l)
     tick();
 }
 
-void PedalFace::resized()
+void MainPanel::resized()
 {
-    const auto e = enclosureBounds;
-    const float colW = e.getWidth() / 4.0f;
-    auto colX = [&] (int i) { return (int) (e.getX() + colW * (i + 0.5f)); };
+    // ---- header
+    presetBar.setBounds (238, 98, 624, 46);
+    learnButton.setBounds (44, 28, 54, 54);
+    midiInLed.setBounds  (108, 58, 20, 20);
+    midiOutLed.setBounds (160, 58, 20, 20);
+    midiButton.setBounds (936, 30, 122, 28);
+    zoomButton.setBounds (936, 64, 122, 28);
 
-    const int bigW = 98, bigH = 122;
-    auto placeBig = [&] (PedalKnob& k, int col, int cy) { k.setBounds (colX (col) - bigW / 2, cy - 43, bigW, bigH); };
+    // ---- mode
+    mode.setBounds (40, 190, 1020, 36);
 
-    placeBig (delay,    0, 214);  placeBig (division, 0, 214);
-    placeBig (grain,    1, 214);
-    placeBig (density,  2, 214);
-    placeBig (pitch,    3, 214);
+    // ---- knob sections: TIME (3) | PITCH (2) | FEEDBACK (2) | FILTER (2) | OUTPUT (2)
+    const float x0 = 40.0f, col = 1020.0f / 11.0f, top = 252.0f, h = 196.0f;
+    timeSec   = { x0,                   top, col * 3.0f, h };
+    pitchSec  = { timeSec.getRight(),   top, col * 2.0f, h };
+    fbSec     = { pitchSec.getRight(),  top, col * 2.0f, h };
+    filterSec = { fbSec.getRight(),     top, col * 2.0f, h };
+    outSec    = { filterSec.getRight(), top, col * 2.0f, h };
 
-    placeBig (mod,      0, 352);
-    placeBig (feedback, 1, 352);
-    placeBig (tone,     2, 352);
-    placeBig (blend,    3, 352);
+    auto placeKnob = [&] (Knob& k, const Rectangle<float>& sec, int i)
+    {
+        k.setBounds (Rectangle<float> (sec.getX() + col * (float) i, top + 20.0f, col, 118.0f).toNearestInt());
+    };
+    placeKnob (delay, timeSec, 0);  placeKnob (division, timeSec, 0);
+    placeKnob (grain, timeSec, 1);  placeKnob (density, timeSec, 2);
+    placeKnob (pitch, pitchSec, 0); placeKnob (mod, pitchSec, 1);
+    placeKnob (feedback, fbSec, 0); placeKnob (tone, fbSec, 1);
+    placeKnob (loCut, filterSec, 0); placeKnob (hiCut, filterSec, 1);
+    placeKnob (blend, outSec, 0);   placeKnob (spread, outSec, 1);
 
-    const int smW = 100, smH = 96;
-    auto placeSmall = [&] (PedalKnob& k, int col, int cy) { k.setBounds (colX (col) - smW / 2, cy - 32, smW, smH); };
-    placeSmall (mode,   0, 486);
-    placeSmall (quant,  1, 486);
-    placeSmall (fbType, 2, 486);
-    placeSmall (spread, 3, 486);
+    auto selector = [&] (const Rectangle<float>& sec, float width)
+    {
+        return Rectangle<float> (sec.getCentreX() - width * 0.5f, top + 152.0f, width, 32.0f).toNearestInt();
+    };
+    sync.setBounds   (selector (timeSec, 200.0f));
+    quant.setBounds  (selector (pitchSec, 156.0f));
+    fbType.setBounds (selector (fbSec, 156.0f));
+    stereo.setBounds (selector (outSec, 180.0f));
+    grainLed.setBounds ((int) timeSec.getCentreX() + 26, (int) top - 11, 22, 22);
 
-    const int fsY = 690, fsSize = 84;
-    const int leftX = colX (0) + 18, rightX = colX (3) - 18;
-    freezeSwitch.setBounds (leftX - fsSize / 2, fsY - fsSize / 2, fsSize, fsSize);
-    bypassSwitch.setBounds (rightX - fsSize / 2, fsY - fsSize / 2, fsSize, fsSize);
-
-    freezeLed.setBounds (leftX - 16, 584, 32, 32);
-    onLed.setBounds     (rightX - 16, 584, 32, 32);
-
-    const int cx = (int) e.getCentreX();
-    // LED row: GRAIN lamp and the SYNC toggle sit between the footswitch LEDs
-    grainLed.setBounds   (cx - 52, 588, 24, 24);
-    syncToggle.setBounds (cx + 25, 585, 30, 30);
+    // ---- bottom: footswitches, grain view, logo
+    freezeSwitch.setBounds (96, 478, 150, 196);
+    onSwitch.setBounds (854, 478, 150, 196);
+    grainView.setBounds (300, 486, 500, 122);
 }
 
-void PedalFace::tick()
+void MainPanel::drawSectionTitle (Graphics& g, Rectangle<float> sec, const String& title)
 {
-    auto& s = proc.apvts;
-    const bool sync = s.getRawParameterValue (ParamID::sync)->load() > 0.5f;
-    if (delay.isVisible() == sync || division.isVisible() != sync)
+    g.setColour (Palette::beige);
+    g.setFont (lnf.labelFont (10.5f));
+    g.drawText (title, Rectangle<float> (sec.getX(), sec.getY() - 8.0f, sec.getWidth(), 16.0f), Justification::centred);
+}
+
+void MainPanel::paint (Graphics& g)
+{
+    const auto b = getLocalBounds().toFloat();
+
+    // ---- faceplate
+    g.setGradientFill (ColourGradient (plateTop, 0, 0, plateBottom, 0, b.getBottom(), false));
+    g.fillRect (b);
+    g.drawImageAt (texture, 0, 0);
+    g.setGradientFill (ColourGradient (Colour (0x12ffffff), 0, 0, Colour (0x00ffffff), b.getCentreX(), b.getCentreY(), false));
+    g.fillRect (b);
+    g.setColour (Colour (0x30ffffff));
+    g.drawRoundedRectangle (b.reduced (6.5f), 14.0f, 1.0f);
+    g.setColour (Colour (0x70000000));
+    g.drawRoundedRectangle (b.reduced (7.5f), 14.0f, 1.0f);
+    drawScrew (g, { 24.0f, 24.0f }, 6.0f, 0.3f);
+    drawScrew (g, { b.getRight() - 24.0f, 24.0f }, 6.0f, 1.1f);
+    drawScrew (g, { 24.0f, b.getBottom() - 24.0f }, 6.0f, 0.7f);
+    drawScrew (g, { b.getRight() - 24.0f, b.getBottom() - 24.0f }, 6.0f, 1.4f);
+
+    // ---- title
+    g.setColour (Colours::white);
+    g.setFont (lnf.brandBold (46.0f).withExtraKerningFactor (-0.015f));
+    g.drawText ("CHESTITKA!", Rectangle<float> (0.0f, 16.0f, b.getWidth(), 54.0f), Justification::centred, false);
+    g.setFont (lnf.brandRegular (14.5f).withExtraKerningFactor (0.04f));
+    g.drawText ("Granular Delay | Pitch Shifter", Rectangle<float> (0.0f, 68.0f, b.getWidth(), 22.0f), Justification::centred, false);
+
+    // ---- header side labels
+    g.setColour (Palette::softWhite);
+    g.setFont (lnf.labelFont (10.5f));
+    g.drawText ("MIDI LEARN", Rectangle<float> (108.0f, 32.0f, 120.0f, 16.0f), Justification::centredLeft);
+    g.setColour (textDim);
+    g.setFont (lnf.labelFont (9.0f));
+    g.drawText ("IN",  Rectangle<float> (128.0f, 61.0f, 30.0f, 14.0f), Justification::centredLeft);
+    g.drawText ("OUT", Rectangle<float> (180.0f, 61.0f, 30.0f, 14.0f), Justification::centredLeft);
+
+    // ---- dividers: beige hairlines with a short terracotta mark in the middle
+    auto hLine = [&] (float y)
     {
-        delay.setVisible (! sync);
-        division.setVisible (sync);
+        g.setColour (divider);
+        g.fillRect (40.0f, y, b.getWidth() - 80.0f, 1.0f);
+        g.setColour (Palette::accent.withAlpha (0.8f));
+        g.fillRect (b.getCentreX() - 22.0f, y, 44.0f, 1.0f);
+    };
+    hLine (162.0f);
+    hLine (466.0f);
+
+    g.setColour (Palette::beige);
+    g.setFont (lnf.labelFont (10.5f));
+    g.drawText ("MODE", Rectangle<float> (40.0f, 172.0f, 200.0f, 14.0f), Justification::centredLeft);
+
+    for (auto* sec : { &pitchSec, &fbSec, &filterSec, &outSec })
+    {
+        g.setColour (divider);
+        g.fillRect (sec->getX(), sec->getY() + 2.0f, 1.0f, sec->getHeight() - 10.0f);
+    }
+    drawSectionTitle (g, timeSec,   "TIME");
+    drawSectionTitle (g, pitchSec,  "PITCH");
+    drawSectionTitle (g, fbSec,     "FEEDBACK");
+    drawSectionTitle (g, filterSec, "FILTER");
+    drawSectionTitle (g, outSec,    "OUTPUT");
+
+    g.setColour (textDim);
+    g.setFont (lnf.labelFont (9.0f));
+    g.drawText ("ON THE WET SIGNAL", Rectangle<float> (filterSec.getX(), filterSec.getY() + 152.0f, filterSec.getWidth(), 32.0f), Justification::centred);
+
+    // ---- logo + developer name, bottom centre
+    const float cx = b.getCentreX();
+    const float baseline = 712.0f;
+    if (logo.isValid())
+    {
+        const float h = 66.0f, w = h * (float) logo.getWidth() / (float) logo.getHeight();
+        Graphics::ScopedSaveState ss (g);
+        g.setImageResamplingQuality (Graphics::highResamplingQuality);
+        g.setOpacity (1.0f);
+        g.drawImage (logo, Rectangle<float> (cx - w * 0.5f, baseline - 22.0f - h, w, h), RectanglePlacement::centred);
+    }
+    {
+        const auto fR = lnf.brandRegular (15.0f), fB = lnf.brandBold (15.0f), fC = lnf.brandBold (9.5f);
+        const float wa = GlyphArrangement::getStringWidth (fR, "fifty");
+        const float wb = GlyphArrangement::getStringWidth (fB, "ONE");
+        const float wc = GlyphArrangement::getStringWidth (fC, "3");
+        float x = cx - (wa + wb + 1.5f + wc) * 0.5f;
+        g.setColour (Colours::white);
+        g.setFont (fR); g.drawSingleLineText ("fifty", roundToInt (x), roundToInt (baseline)); x += wa;
+        g.setFont (fB); g.drawSingleLineText ("ONE", roundToInt (x), roundToInt (baseline)); x += wb + 1.5f;
+        g.setFont (fC); g.drawSingleLineText ("3", roundToInt (x), roundToInt (baseline - 6.5f));
     }
 
-    freezeLed.setLevel (s.getRawParameterValue (ParamID::freeze)->load() > 0.5f ? 1.0f : 0.0f);
-    const bool on = s.getRawParameterValue (ParamID::bypass)->load() < 0.5f;
-    onLed.setLevel (on ? 1.0f : 0.0f);
+    g.setColour (Colour (0x55ffffff));
+    g.setFont (lnf.labelFont (8.5f));
+    g.drawText (learnMode ? String ("MIDI LEARN: CLICK A CONTROL, THEN MOVE A KNOB OR PRESS A BUTTON ON YOUR CONTROLLER")
+                          : utf8 ("RIGHT-CLICK ANY CONTROL FOR MIDI LEARN   \xc2\xb7   DOUBLE-CLICK A KNOB FOR ITS DEFAULT"),
+                Rectangle<float> (0.0f, 732.0f, b.getWidth(), 12.0f), Justification::centred);
+    g.drawText ("v" JucePlugin_VersionString, Rectangle<float> (b.getRight() - 150.0f, 732.0f, 106.0f, 12.0f), Justification::centredRight);
+}
 
-    // grain LED: flashes on new grains, decays between them
+void MainPanel::tick()
+{
+    auto& s = proc.apvts;
+    const bool syncOn = s.getRawParameterValue (ParamID::sync)->load() > 0.5f;
+    if (delay.isVisible() == syncOn || division.isVisible() != syncOn)
+    {
+        delay.setVisible (! syncOn);
+        division.setVisible (syncOn);
+    }
+
+    const bool on = s.getRawParameterValue (ParamID::bypass)->load() < 0.5f;
     const auto ticks = proc.grainTicks.load (std::memory_order_relaxed);
     float lvl = grainLed.getLevel() * 0.72f;
     if (ticks != lastTicks && on) lvl = jmax (lvl, 0.9f);
     lastTicks = ticks;
     grainLed.setLevel (lvl);
+
+    const auto in = proc.midi.inCount.load(), out = proc.midi.outCount.load();
+    midiInLed.setLevel (in != lastIn ? 1.0f : midiInLed.getLevel() * 0.7f);
+    midiOutLed.setLevel (out != lastOut ? 1.0f : midiOutLed.getLevel() * 0.7f);
+    lastIn = in; lastOut = out;
+
+    grainView.update();
+    presetBar.tick();
+
+    const auto zoomText = "SIZE " + String (roundToInt (proc.zoom.load() * 100.0f)) + "%";
+    if (zoomButton.getButtonText() != zoomText) zoomButton.setButtonText (zoomText);
+
+    // learn feedback: pulse the waiting control; flash the LEARN ring when an assignment lands
+    const int learnNow = proc.midi.learnIndex.load();
+    const bool assigned = lastLearn >= 0 && learnNow < 0;
+    if (learnNow >= 0 || learnNow != lastLearn || learnMode)
+    {
+        ++pulse;
+        for (auto* c : getChildren())
+            if (dynamic_cast<Knob*> (c) != nullptr || dynamic_cast<ParamControl*> (c) != nullptr)
+                c->repaint();
+    }
+    lastLearn = learnNow;
+    const float g = learnNow >= 0 ? 0.55f + 0.45f * std::sin ((float) pulse * 0.35f)
+                                  : (assigned ? 1.0f : learnButton.glow * 0.85f);
+    if (std::abs (g - learnButton.glow) > 0.005f) { learnButton.glow = g; learnButton.repaint(); }
 }
 
 //------------------------------------------------------------------------------
-void PedalFace::drawScrew (Graphics& g, Point<float> c, float r, float angle)
+void MainPanel::setLearnMode (bool shouldLearn)
 {
-    g.setColour (Colour (0x66000000));
-    g.fillEllipse (c.x - r - 0.5f, c.y - r + 1.0f, r * 2 + 1, r * 2 + 1);
-    g.setGradientFill (ColourGradient (Colour (0xffc4c7cb), c.x - r * 0.4f, c.y - r * 0.6f, Colour (0xff4e5156), c.x + r, c.y + r, true));
-    g.fillEllipse (c.x - r, c.y - r, r * 2, r * 2);
-    g.setColour (Colour (0xaa1a1b1d));
-    const auto d = Point<float> (std::cos (angle), std::sin (angle)) * (r * 0.72f);
-    g.drawLine ({ c - d, c + d }, r * 0.28f);
-    const auto d2 = Point<float> (-d.y, d.x);
-    g.drawLine ({ c - d2, c + d2 }, r * 0.28f);
+    learnMode = shouldLearn;
+    learnButton.active = learnMode;
+    learnButton.repaint();
+    if (! learnMode) proc.midi.learnIndex = -1;
+    repaint();
 }
 
-void PedalFace::drawJack (Graphics& g, Rectangle<float> r)
+void MainPanel::learnClicked (const String& paramID)
 {
-    g.setGradientFill (ColourGradient (Colour (0xff9da1a6), r.getX(), r.getY(), Colour (0xff3f4246), r.getRight(), r.getY(), false));
-    g.fillRoundedRectangle (r, 3.0f);
-    const auto hole = r.withSizeKeepingCentre (r.getWidth() * 0.46f, r.getHeight() * 0.42f).withY (r.getY() + 3.0f);
-    g.setColour (Colour (0xff0b0b0c));
-    g.fillRoundedRectangle (hole, 2.0f);
+    const int i = proc.learnIndexOf (paramID);
+    proc.midi.learnIndex = (proc.midi.learnIndex.load() == i) ? -1 : i;
 }
 
-void PedalFace::drawEnclosure (Graphics& g, Rectangle<float> e)
+bool MainPanel::isLearning (const String& paramID) const
 {
-    const float corner = 26.0f;
-    Path body;
-    body.addRoundedRectangle (e, corner);
+    const int i = proc.learnIndexOf (paramID);
+    return i >= 0 && proc.midi.learnIndex.load() == i;
+}
 
-    // jacks on the top edge, behind the body
-    drawJack (g, { e.getX() + 70.0f,  e.getY() - 20.0f, 52.0f, 30.0f });
-    drawJack (g, { e.getRight() - 122.0f, e.getY() - 20.0f, 52.0f, 30.0f });
-    drawJack (g, { e.getCentreX() - 22.0f, e.getY() - 16.0f, 44.0f, 24.0f });
+bool MainPanel::isMapped (const String& paramID) const
+{
+    const int i = proc.learnIndexOf (paramID);
+    return i >= 0 && proc.midi.map[(size_t) i].load() >= 0;
+}
 
-    DropShadow (Colour (0xcc000000), 34, { 0, 14 }).drawForPath (g, body);
+void MainPanel::showControlMenu (const String& paramID, Component& source)
+{
+    const int i = proc.learnIndexOf (paramID);
+    if (i < 0) return;
+    auto* param = proc.apvts.getParameter (paramID);
+    const int mapped = proc.midi.map[(size_t) i].load();
 
-    g.setGradientFill (ColourGradient (Palette::bodyTop, e.getX(), e.getY(), Palette::bodyBottom, e.getX(), e.getBottom(), false));
-    g.fillPath (body);
+    PopupMenu m;
+    m.addSectionHeader (param != nullptr ? param->getName (40).toUpperCase() : paramID);
+    m.addItem (1, isLearning (paramID) ? "Cancel MIDI Learn" : "MIDI Learn");
+    m.addItem (2, mapped >= 0 ? "Forget MIDI  (" + MidiControl::describe (mapped) + ")" : String ("Forget MIDI"), mapped >= 0);
+    m.addSeparator();
+    m.addItem (3, "Reset to default", param != nullptr);
 
+    SafePointer<MainPanel> safe (this);
+    m.showMenuAsync (PopupMenu::Options().withTargetComponent (&source), [safe, i, paramID] (int r)
     {
-        Graphics::ScopedSaveState ss (g);
-        g.reduceClipRegion (body);
-        g.drawImageAt (texture, 0, 0);
-
-        // soft sheen across the face
-        g.setGradientFill (ColourGradient (Colour (0x16ffffff), e.getX(), e.getY(), Colour (0x00ffffff), e.getCentreX(), e.getCentreY(), false));
-        g.fillPath (body);
-    }
-
-    // edge bevel
-    g.setGradientFill (ColourGradient (Colour (0x40ffffff), e.getX(), e.getY(), Colour (0x18000000), e.getX(), e.getBottom(), false));
-    g.strokePath (body, PathStrokeType (1.6f));
-    g.setColour (Colour (0x80000000));
-    g.drawRoundedRectangle (e.expanded (0.8f), corner + 0.8f, 1.0f);
-
-    // screws
-    const float inset = 17.0f;
-    drawScrew (g, { e.getX() + inset, e.getY() + inset }, 6.0f, 0.3f);
-    drawScrew (g, { e.getRight() - inset, e.getY() + inset }, 6.0f, 1.1f);
-    drawScrew (g, { e.getX() + inset, e.getBottom() - inset }, 6.0f, 0.7f);
-    drawScrew (g, { e.getRight() - inset, e.getBottom() - inset }, 6.0f, 1.4f);
-
-    // ---- silkscreen
-    g.setColour (Palette::silkDim);
-    g.setFont (lnf.labelFont (8.5f));
-    g.drawText ("OUT", Rectangle<float> (e.getX() + 70.0f, e.getY() + 10.0f, 52.0f, 12.0f), Justification::centred);
-    g.drawText ("DC 9V", Rectangle<float> (e.getCentreX() - 30.0f, e.getY() + 10.0f, 60.0f, 12.0f), Justification::centred);
-    g.drawText ("IN", Rectangle<float> (e.getRight() - 122.0f, e.getY() + 10.0f, 52.0f, 12.0f), Justification::centred);
-
-    drawTitle (g, e);
-    drawBrand (g);
-
-    // section line above the small controls
-    g.setColour (Colour (0x22ffffff));
-    g.fillRect (Rectangle<float> (e.getX() + 34.0f, 430.0f, e.getWidth() - 68.0f, 1.0f));
-    g.setColour (Colour (0x30000000));
-    g.fillRect (Rectangle<float> (e.getX() + 34.0f, 431.0f, e.getWidth() - 68.0f, 1.0f));
-
-    // footswitch area labels
-    g.setColour (Palette::silkscreen);
-    g.setFont (lnf.labelFont (10.0f));
-    const auto fl = freezeSwitch.getBounds().toFloat();
-    const auto bl = bypassSwitch.getBounds().toFloat();
-    g.drawText ("FREEZE", Rectangle<float> (fl.getX(), fl.getBottom() - 2.0f, fl.getWidth(), 14.0f), Justification::centred);
-    g.drawText ("ON", Rectangle<float> (bl.getX(), bl.getBottom() - 2.0f, bl.getWidth(), 14.0f), Justification::centred);
-
-    g.setFont (lnf.labelFont (8.5f));
-    g.setColour (Palette::silkDim);
-    const auto gl = grainLed.getBounds().toFloat();
-    g.drawText ("GRAIN", Rectangle<float> (gl.getCentreX() - 30.0f, gl.getY() - 13.0f, 60.0f, 12.0f), Justification::centred);
-    const auto sl = syncToggle.getBounds().toFloat();
-    g.drawText ("SYNC", Rectangle<float> (sl.getCentreX() - 30.0f, sl.getBottom() + 2.0f, 60.0f, 12.0f), Justification::centred);
-    g.drawText ("FREE", Rectangle<float> (sl.getCentreX() - 30.0f, sl.getY() - 13.0f, 60.0f, 12.0f), Justification::centred);
+        if (safe == nullptr) return;
+        auto& midi = safe->proc.midi;
+        if (r == 1) midi.learnIndex = (midi.learnIndex.load() == i) ? -1 : i;
+        if (r == 2) midi.clear (i);
+        if (r == 3)
+            if (auto* p = safe->proc.apvts.getParameter (paramID))
+                p->setValueNotifyingHost (p->getDefaultValue());
+        safe->repaint();
+    });
 }
 
-void PedalFace::drawTitle (Graphics& g, Rectangle<float> e)
+void MainPanel::showMidiMenu()
 {
-    const float cx = e.getCentreX();
-    float y = e.getY() + 36.0f;
+    auto& midi = proc.midi;
+    PopupMenu m;
+    m.addItem (1, "MIDI Learn mode", true, learnMode);
+    m.addSeparator();
+    m.addItem (2, "MIDI Thru (pass input to MIDI out)", true, midi.thru.load());
+    m.addItem (3, "Send CC when a learned control moves", true, midi.sendFeedback.load());
+    m.addItem (4, "Program Change selects preset", true, midi.receiveProgram.load());
+    m.addItem (5, "Send Program Change on preset load", true, midi.sendProgram.load());
 
-    g.setColour (Palette::silkscreen);
-    g.setFont (lnf.brandBold (33.0f));
-    g.drawFittedText ("CHESTITKA!", Rectangle<float> (e.getX() + 30.0f, y, e.getWidth() - 60.0f, 40.0f).toNearestInt(),
-                      Justification::centred, 1, 0.9f);
-    y += 46.0f;
+    PopupMenu ch;
+    ch.addItem (100, "Omni (all channels)", true, midi.programChannel.load() == 0);
+    for (int c = 1; c <= 16; ++c)
+        ch.addItem (100 + c, "Channel " + String (c), true, midi.programChannel.load() == c);
+    m.addSubMenu ("Program Change channel", ch);
 
-    g.setFont (lnf.labelFont (10.5f));
-    g.setColour (Colours::white);
-    g.drawText (String (CharPointer_UTF8 ("GRANULAR DELAY  \xc2\xb7  PITCH")),
-                Rectangle<float> (e.getX(), y - 1.0f, e.getWidth(), 16.0f), Justification::centred);
+    PopupMenu assigned;
+    bool any = false;
+    for (int i = 0; i < CestitkaProcessor::learnableIDs().size(); ++i)
+        if (const int a = midi.map[(size_t) i].load(); a >= 0)
+        {
+            auto* p = proc.apvts.getParameter (CestitkaProcessor::learnableIDs()[i]);
+            assigned.addItem (200 + i, (p != nullptr ? p->getName (30) : String()) + "   " + MidiControl::describe (a), false);
+            any = true;
+        }
+    if (! any) assigned.addItem (199, "(none)", false);
+    m.addSubMenu ("Assignments", assigned);
+    m.addSeparator();
+    m.addItem (6, "Clear all MIDI assignments", any);
 
-    g.setColour (Palette::accent.withAlpha (0.8f));
-    g.fillRect (Rectangle<float> (cx - 18.0f, y + 23.0f, 36.0f, 1.4f));
-}
-
-void PedalFace::drawBrand (Graphics& g)
-{
-    // centred between the two footswitches, bottom aligned with their labels
-    const float cx = (float) freezeSwitch.getBounds().getRight()
-                   + (float) (bypassSwitch.getX() - freezeSwitch.getRight()) * 0.5f;
-    const float labelBaseline = (float) freezeSwitch.getBottom() + 9.0f;
-    const float logoH = 68.0f;
-
-    if (logo.isValid())
+    SafePointer<MainPanel> safe (this);
+    m.showMenuAsync (PopupMenu::Options().withTargetComponent (&midiButton), [safe] (int r)
     {
-        const float w = logoH * (float) logo.getWidth() / (float) logo.getHeight();
-        Graphics::ScopedSaveState ss (g);
-        g.setImageResamplingQuality (Graphics::highResamplingQuality);
-        g.setOpacity (1.0f);   // drawImage uses the current colour's alpha
-        g.drawImage (logo, Rectangle<float> (cx - w * 0.5f, labelBaseline - 17.0f - logoH, w, logoH),
-                     RectanglePlacement::centred);
-    }
-
-    // fiftyONE³  ("fifty" regular, "ONE" bold, cube = raised 3)
-    const auto fRegular = lnf.brandRegular (13.0f);
-    const auto fBold    = lnf.brandBold (13.0f);
-    const auto fCube    = lnf.brandBold (8.5f);
-    const String a ("fifty"), b ("ONE"), c ("3");
-    const float wa = GlyphArrangement::getStringWidth (fRegular, a);
-    const float wb = GlyphArrangement::getStringWidth (fBold, b);
-    const float wc = GlyphArrangement::getStringWidth (fCube, c);
-    float x = cx - (wa + wb + 1.5f + wc) * 0.5f;
-
-    g.setColour (Palette::silkscreen);
-    g.setFont (fRegular); g.drawSingleLineText (a, roundToInt (x), roundToInt (labelBaseline)); x += wa;
-    g.setFont (fBold);    g.drawSingleLineText (b, roundToInt (x), roundToInt (labelBaseline)); x += wb + 1.5f;
-    g.setColour (Palette::accent);
-    g.setFont (fCube);    g.drawSingleLineText (c, roundToInt (x), roundToInt (labelBaseline - 5.5f));
+        if (safe == nullptr || r == 0) return;
+        auto& md = safe->proc.midi;
+        switch (r)
+        {
+            case 1: safe->setLearnMode (! safe->learnMode); break;
+            case 2: md.thru = ! md.thru.load(); break;
+            case 3: md.sendFeedback = ! md.sendFeedback.load(); break;
+            case 4: md.receiveProgram = ! md.receiveProgram.load(); break;
+            case 5: md.sendProgram = ! md.sendProgram.load(); break;
+            case 6: md.clearAll(); break;
+            default: if (r >= 100 && r <= 116) md.programChannel = r - 100; break;
+        }
+        md.mapChanged = true;   // persist the options too
+        safe->repaint();
+    });
 }
 
-void PedalFace::paint (Graphics& g)
+void MainPanel::showZoomMenu()
 {
-    drawEnclosure (g, enclosureBounds);
+    PopupMenu m;
+    const int current = roundToInt (proc.zoom.load() * 100.0f);
+    for (int z : { 50, 75, 100, 125, 150 })
+        m.addItem (z, String (z) + " %", true, z == current);
+
+    SafePointer<MainPanel> safe (this);
+    m.showMenuAsync (PopupMenu::Options().withTargetComponent (&zoomButton), [safe] (int r)
+    {
+        if (safe != nullptr && r > 0 && safe->onZoom)
+            safe->onZoom ((float) r / 100.0f);
+    });
 }
 
 //==============================================================================
 // Editor
 //==============================================================================
 CestitkaEditor::CestitkaEditor (CestitkaProcessor& p)
-    : AudioProcessorEditor (p), face (p, lnf)
+    : AudioProcessorEditor (p), proc (p), panel (p, lnf)
 {
+    const float startZoom = proc.zoom.load();   // read before the size limits resize the window
     setLookAndFeel (&lnf);
-    addAndMakeVisible (face);
+    addAndMakeVisible (panel);
+    panel.onZoom = [this] (float z) { applyZoom (z); };
 
     setResizable (true, true);
-    setResizeLimits (PedalFace::baseW * 6 / 10, PedalFace::baseH * 6 / 10,
-                     PedalFace::baseW * 2,      PedalFace::baseH * 2);
-    getConstrainer()->setFixedAspectRatio ((double) PedalFace::baseW / (double) PedalFace::baseH);
-    setSize (PedalFace::baseW, PedalFace::baseH);
-
+    setResizeLimits (MainPanel::baseW / 2, MainPanel::baseH / 2, MainPanel::baseW * 3 / 2, MainPanel::baseH * 3 / 2);
+    getConstrainer()->setFixedAspectRatio ((double) MainPanel::baseW / (double) MainPanel::baseH);
+    applyZoom (startZoom);
     startTimerHz (30);
 }
 
 CestitkaEditor::~CestitkaEditor()
 {
     stopTimer();
+    proc.saveGlobalSettings();   // remember the last window size for new instances
     setLookAndFeel (nullptr);
+}
+
+void CestitkaEditor::applyZoom (float z)
+{
+    z = jlimit (0.5f, 1.5f, z);
+    proc.setZoom (z);
+    setSize (roundToInt ((float) MainPanel::baseW * z), roundToInt ((float) MainPanel::baseH * z));
 }
 
 void CestitkaEditor::paint (Graphics& g)
 {
-    const auto b = getLocalBounds().toFloat();
-    g.setGradientFill (ColourGradient (Colour (0xff1b1c1e), b.getCentreX(), b.getHeight() * 0.35f,
-                                       Palette::window, b.getCentreX(), b.getBottom() * 1.1f, true));
-    g.fillAll();
+    g.fillAll (Colour (0xff1f2023));
 }
 
 void CestitkaEditor::resized()
 {
-    const float scale = (float) getWidth() / (float) PedalFace::baseW;
-    face.setTransform (AffineTransform::scale (scale));
-    face.setBounds (0, 0, PedalFace::baseW, PedalFace::baseH);
+    // every element lives on one fixed 1100 x 760 panel that is scaled as a whole,
+    // so proportions, hit areas and text stay exactly in step at any zoom
+    const float scale = (float) getWidth() / (float) MainPanel::baseW;
+    proc.zoom = jlimit (0.5f, 1.5f, scale);
+    panel.setTransform (AffineTransform::scale (scale));
+    panel.setBounds (0, 0, MainPanel::baseW, MainPanel::baseH);
 }

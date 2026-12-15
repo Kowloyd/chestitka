@@ -1,150 +1,176 @@
-# CHESTITKA! by fiftyONE³ — granular delay & pitch (VST3 / AU / Standalone)
+# CHESTITKA! — Granular Delay | Pitch Shifter
+### by fifty**ONE**³ · VST3 / AU / Standalone · Windows, macOS (Apple Silicon + Intel), Linux
 
-![Čestitka](docs/screenshot.png)
+![CHESTITKA!](docs/screenshot.png)
 
-Čestitka je plugin inspirisan granularnim delay pedalama (tipa Red Panda Particle).
-Ulazni zvuk se snima u bafer, sjecka na kratke „zrna" (grains) i ta zrna se puštaju
-sa kašnjenjem, unazad, transponovana ili nasumično razbacana po stereo slici.
-Ovo nije kopija ni zvanični proizvod Red Panda; zvuk i dizajn su naši.
+CHESTITKA! snima ulazni zvuk u bafer, sjecka ga na kratka zrna (grains) i pušta ih sa kašnjenjem,
+unazad, transponovana ili razbacana po stereo slici. Inspirisano granularnim pedalama poput Red Panda
+Particle; zvuk, kod i dizajn su naši.
 
 ---
 
-## Novo u v1.2: izgled
-- Naziv **CHESTITKA!** na vrhu pedale, fontom Syne ExtraBold.
-- fiftyONE³ logo (bijela sito-štampa) na dnu, između footswitch-eva, a ispod njega **fifty`ONE`³** (ONE boldovano, 3 kao kub).
-- GRAIN lampica i SYNC prekidač su u redu sa LED diodama.
-- Logo se mijenja zamjenom fajla `Resources/logo.png` (bijelo na providnoj pozadini).
+## Novo u v1.4
 
-## Novo u v1.1: uklonjeno pucketanje
-
-- **Anti-aliasing za pitch nagore**: zrna koja sviraju brže (više od 1 polutona gore) čitaju kopiju zvuka
-  propuštenu kroz Butterworth filter 12. reda. Ranije su se visoke frekvencije „presavijale" u čujni opseg
-  (digitalno krckanje, naročito kroz feedback). Ton koji bi se presavio sada je ~72 dB tiši.
-- **FREEZE bez klikova**: nova zrna čitaju zvuk do trenutka pritiska, a snimanje traje dok zrna koja već
-  sviraju ne završe. Pri gašenju freeze-a šav između starog i novog zvuka se pretapa (12 ms).
-- **FB TYPE bez klikova**: feedback putevi se pretapaju (≈12 ms) umjesto da se naglo prebace.
-- **BLEND equal-power**: dry + wet više ne mogu da pređu 0 dBFS i da klipuju na izlazu.
-- Do 96 zrna istovremeno (bilo je 64), pa nema „rupa" pri velikoj gustini.
-- Novi automatski testovi: detektor klikova (okretanje dugmadi, freeze, promjena modova i FB TYPE) i test aliasinga.
+- **Novi GUI 1100 × 760**: antracit faceplate (boutique pedala + studijski procesor), naslov Montserrat
+  ExtraBold, hardverski displej za presete, metalni prekidači i footswitch-evi, tanke bež / terakota linije,
+  logo i fifty**ONE**³ dolje u sredini.
+- **MONO / STEREO** metalni prekidač (pravi DSP, bez klikova pri prebacivanju).
+- **LO CUT / HI CUT** na wet signalu (12 dB/okt, glatke promjene).
+- **SYNC** metalni prekidač (FREE / SYNC), 14 notnih vrijednosti uključujući triole i punktirane.
+- **MIDI LEARN** dugme, MIDI IN / OUT, Program Change.
+- **20 fabričkih preseta + USER banka**: save, overwrite, rename, delete.
+- **Zoom 50–150 %** (dugme SIZE ili povlačenje ugla), pamti se.
+- **Ispravljeno**: tekst koji je iskakao iznad knobova (bili su to tooltip opisi). Tooltip-ova više nema.
+- **Ispravljeno**: bool parametri se uvijek tačno vraćaju iz projekta (pronašao pluginval).
 
 ---
 
 ## Kontrole
 
-| Kontrola | Šta radi |
-|---|---|
-| **DELAY** | Odakle iz prošlosti se uzimaju zrna, 0–2,5 s. Uz uključen SYNC bira notnu vrijednost (1/32 … 1/1) prema tempu DAW-a. |
-| **GRAIN** | Veličina zrna, 5–500 ms. Kratko = zujanje i tekstura, dugo = glatko. |
-| **DENSITY** | Koliko zrna u sekundi se pokreće (0,5–80). |
-| **PITCH** | Transpozicija ±12 polutonova. U modovima RANDOM PITCH i PITCH LFO ovo je *opseg*. |
-| **MOD** | Zavisi od moda (vidi tabelu ispod). |
-| **FEEDBACK** | Ponavljanja. Skroz desno = beskonačno; meki limiter drži nivo pod kontrolom. |
-| **TONE** | Low-pass filter u feedback petlji, pa je svako ponavljanje tamnije. |
-| **BLEND** | Dry/wet, equal-power: jačina ostaje ujednačena kroz cijeli opseg, bez klipovanja na izlazu. |
-| **MODE** | 8 modova (tabela ispod). |
-| **QUANTIZE** | Kvantizacija visine: Free, Semitones, Octaves, Oct + 5th, Major, Minor Pent., Intervals. |
-| **FB TYPE** | **Reprocess**: ponavljanja se ponovo granulišu · **Post**: čist eho zrna · **Ping-Pong** · **Grain Repeat**: zrna se ponavljaju i tiše (stutter). |
-| **SPREAD** | Nasumično stereo pozicioniranje zrna. |
-| **FREEZE** | Footswitch: „zamrzava" bafer i zrna nastavljaju da sviraju zarobljeni zvuk. |
-| **ON** | Footswitch: bypass sa „trails" (eho se prirodno izgubi). DAW-ov bypass koristi isti parametar. |
-| **SYNC** | Mini prekidač: gore = FREE (ms), dolje = SYNC (tempo). |
-| **GRAIN LED** | Treperi uz svako novo zrno. |
-
-Dupli klik na dugme vraća podrazumijevanu vrijednost. Prozor može da se razvlači, a pedala se skalira.
-
-### Modovi
-
-| # | Mod | MOD dugme |
+| Sekcija | Kontrola | Šta radi |
 |---|---|---|
-| 1 | **Random**: zrna sa nasumičnih mjesta unutar delay prozora | koliko je razbacano |
-| 2 | **Density**: pravilan niz zrna na DELAY vremenu | udio „labavih" zrna (0 = glatko, 1 = zrnasto) |
-| 3 | **LFO**: LFO šeta mjesto čitanja kroz delay | brzina LFO-a (0,05–8 Hz) |
-| 4 | **Random Pitch**: svako zrno dobija nasumičnu (kvantizovanu) visinu | vjerovatnoća da je zrno transponovano |
-| 5 | **Reverse**: zrna sviraju unazad | razbacanost |
-| 6 | **Detune**: tri glasa (L/C/R) blago raštimovana, za chorus/dupliranje | širina detune-a (do ±40 centi) |
-| 7 | **Pitch Density**: klasični granularni pitch shifter | tekstura (0 = čist, 1 = grub) |
-| 8 | **Pitch LFO**: LFO stepenasto mijenja visinu kroz kvantizer (arpeđo) | brzina LFO-a |
+| **TIME** | DELAY | Odakle iz prošlosti se uzimaju zrna, 1 ms – 2,5 s. Uz SYNC: notna vrijednost (1/32 … 1/1, T = triola, . = punktirana). |
+| | GRAIN | Veličina zrna, 5–500 ms. |
+| | DENSITY | Zrna u sekundi, 0,5–80. GRAIN lampica treperi uz svako zrno. |
+| | FREE / SYNC | Metalni prekidač: slobodno vrijeme ili tempo DAW-a (prati promjene tempa, radi i kad je transport zaustavljen). |
+| **PITCH** | PITCH | ±12 polutonova (u RANDOM PITCH i PITCH LFO modu je to opseg). |
+| | MOD | Zavisi od moda (tabela ispod). |
+| | QUANTIZE | Free, Semitones, Octaves, Oct + 5th, Major, Minor Pent., Intervals. |
+| **FEEDBACK** | FEEDBACK | Ponavljanja; skroz desno = beskonačno (meki limiter). |
+| | TONE | Low-pass u feedback petlji. |
+| | FEEDBACK TYPE | Reprocess · Post · Ping-Pong · Grain Repeat. |
+| **FILTER** | LO CUT | High-pass na wet signalu, 20 Hz (OFF) – 1 kHz. |
+| | HI CUT | Low-pass na wet signalu, 1 kHz – 20 kHz (OFF). |
+| **OUTPUT** | BLEND | Dry / wet, equal-power. |
+| | SPREAD | Nasumičan stereo raspored zrna. |
+| | MONO / STEREO | MONO: (L+R)/2 na oba kanala, zrna u sredini. STEREO: L i R odvojeno, sa stereo slikom. |
+| **MODE** | 8 modova | Random · Density · LFO · Random Pitch · Reverse · Detune · Pitch Density · Pitch LFO |
+| dolje | FREEZE | Zamrzava bafer; zrna nastavljaju da sviraju zarobljeni zvuk. |
+| | ON | Bypass sa „trails"; DAW-ov bypass koristi isti parametar. |
+| | GRAINS displej | Uživo prikazuje zrna: koliko su daleko u prošlosti (x), visinu tona (y) i jačinu. |
 
-### Fabrički preset-i
-Init · Oblak · Talasi · Svjetlucanje · Unazad · Hor · Oktava gore · Oktava dolje · Arpeđo · Mucanje · Shimmer
+Dupli klik na knob vraća podrazumijevanu vrijednost.
+
+| Mod | MOD dugme |
+|---|---|
+| Random | koliko su zrna razbacana |
+| Density | udio „labavih" zrna (0 = glatko) |
+| LFO | brzina LFO-a (0,05–8 Hz) |
+| Random Pitch | vjerovatnoća da je zrno transponovano |
+| Reverse | razbacanost |
+| Detune | širina detune-a (do ±40 centi) |
+| Pitch Density | tekstura (0 = čist pitch shifter) |
+| Pitch LFO | brzina LFO-a (arpeđo) |
 
 ---
 
-## Kvalitet zvuka (šta je urađeno „ispod haube")
+## Preseti
 
-- **Poravnanje zrna (WSOLA)**: svako novo zrno se pomoću kros-korelacije poravna u fazi sa zrnom koje svira.
-  Zato pitch shift zvuči čisto, bez „treperenja", i ton je tačan (test: 220 Hz → +12 = 440,0 Hz).
-- Kubna (Catmull-Rom) interpolacija, Hann prozori, normalizacija preklapanja prema tome koliko su zrna u fazi.
-- Feedback petlja: DC-blokator, TPT state-variable low-pass i soft-clip, pa je stabilna i na maksimumu.
-- Sve izglađeno (blend, feedback, tone, bypass) da nema klikova. Nema alokacije memorije u audio niti.
-- Mono ulaz → stereo izlaz je podržan (gitara u stereo oblak).
-- CPU: oko 1 % jednog jezgra po instanci.
+- Klik na **displej**: meni sa FACTORY i USER bankom, Save, Save As, Rename, Delete i Open folder.
+- **BANK** prebacuje između FACTORY i USER banke; **< >** listaju unutar banke.
+- **SAVE**: user preset se prepisuje, a fabrički se snima pod novim imenom u USER banku.
+- Displej pokazuje **EDITED** kad promijeniš preset i **SAVED** kad snimiš.
+- User preseti su fajlovi u `Documents/fiftyONE3/CHESTITKA/Presets/` (`.chestitka`), lako ih je kopirati i dijeliti.
+- MONO / STEREO, FREEZE i ON nisu dio preseta (to su podešavanja rutiranja i nastupa), ali se čuvaju u projektu.
+- Fabrički preseti su i u DAW-ovoj listi programa.
 
 ---
 
-## Kako napraviti plugin (build)
+## MIDI
 
-Potrebno: **CMake ≥ 3.22**, **Git** i kompajler:
-- **Windows**: Visual Studio 2022 (radno okruženje „Desktop development with C++")
-- **macOS**: Xcode (+ `xcode-select --install`)
-- **Linux**: `sudo apt install build-essential cmake libasound2-dev libx11-dev libxcomposite-dev libxcursor-dev libxext-dev libxinerama-dev libxrandr-dev libxrender-dev libfreetype6-dev libfontconfig1-dev`
+**MIDI LEARN:** klikni dugme MIDI LEARN (prsten zasvijetli), klikni kontrolu, pa pomjeri knob ili pritisni
+dugme na kontroleru. Kontrola koja čeka MIDI pulsira terakota okvirom; dodijeljene imaju malu tačku.
+Drugi način: **desni klik na kontrolu** → MIDI Learn / Forget MIDI.
+- CC pomjera knobove i prekidače; MIDI nota uključuje ili isključuje FREEZE / ON / prekidače.
+- Jedna CC poruka kontroliše jednu kontrolu (ponovni learn je premješta).
+- Dodjele se čuvaju u projektu i kao podrazumijevane za nove instance.
 
-U folderu projekta:
+**MIDI SETUP** meni: MIDI Thru, slanje CC-a kad se naučena kontrola pomjeri (za kontrolere sa LED prstenovima
+ili motorizovanim faderima), Program Change → preset (0–19 fabrički, 20+ user), slanje Program Change-a pri
+promjeni preseta, kanal za Program Change, lista dodjela, brisanje svih dodjela.
+**MIDI IN / OUT** lampice trepere uz poruke.
 
-```bash
+### MIDI po DAW-ovima
+
+| DAW | Kako MIDI stiže do CHESTITKA! |
+|---|---|
+| **Logic Pro** | Logic šalje MIDI samo „MIDI-controlled" efektima, zato postoje dvije AU verzije:<br>• **Cestitka** (Audio FX): ubaciš je na gitarski kanal kao svaki efekat. Za MIDI koristi Logic-ov *Learn Assignment* (Control Surfaces → Learn), što radi sa svim parametrima.<br>• **Cestitka MIDI**: napravi *Software Instrument* kanal, u Instrument slot izaberi *AU MIDI-controlled Effects → Cestitka Audio → Cestitka MIDI*, pa u meniju **Side Chain** (gore desno u prozoru plugina) izaberi gitarski kanal. MIDI kontroler šalješ na taj instrument kanal; tada rade ugrađeni MIDI LEARN, Program Change i MIDI OUT. |
+| **Ableton Live** | Napravi MIDI kanal, *MIDI To* → gitarski kanal → *Cestitka* (VST3). |
+| **Cubase / Nuendo** | MIDI kanal, *Output* → *Cestitka* (VST3). |
+| **Reaper** | Uključi MIDI ulaz na kanalu sa pluginom ili napravi MIDI send ka njemu. |
+| **Bitwig, Studio One, FL Studio** | Usmjeri MIDI kanal ili kontroler na plugin (VST3 prima MIDI). |
+| **Samostalna aplikacija** | *Options → Audio/MIDI Settings* → izaberi MIDI ulaz i MIDI izlaz. |
+
+U svakom DAW-u radi i njegovo sopstveno mapiranje kontrolera na parametre plugina, kao i automatizacija.
+
+---
+
+## Kvalitet i validacija
+
+Rezultati testova (Linux build, lokalno; CI ponavlja isto na Windows-u i Mac-u):
+
+- **pluginval, nivo 10 (najstroži): SUCCESS**. Pokriva otvaranje, editor, obradu zvuka, stanje, automatizaciju,
+  thread safety parametara, sabirnice i fuzz test parametara.
+- **auval** (Apple-ov test, isti koji radi Logic) pokreće se u CI za obje AU verzije.
+- **AddressSanitizer + UBSan**: bez curenja memorije, nedozvoljenih pristupa i nedefinisanog ponašanja.
+- **0 alokacija memorije u audio callback-u** (mjereno dok rade MIDI ulaz i izlaz).
+- **44,1 / 48 / 88,2 / 96 / 192 kHz** × bafer 32–4096 (i nasumične veličine): bez klikova, NaN-ova i skokova
+  nivoa; najviše ~18 % jednog jezgra pri 192 kHz i baferu od 32 uzorka.
+- **SYNC**: tačno do milisekunde za 1/4, 1/8, 1/8., 1/4T, 1/2 i promjenu tempa.
+- **LO / HI CUT**: ravno kad su OFF (±1 dB); kad rade, 100 Hz / 8 kHz su prigušeni više od 35 dB.
+  Pomjeranje tokom sviranja je bez klikova.
+- **MONO / STEREO**: nema curenja između kanala u STEREO; u MONO su L i R identični; razlika u jačini 0,13 dB;
+  prebacivanje bez klikova.
+- **Latencija: 0 uzoraka**; BLEND 0 i bypass daju ulaz bit-identičan.
+- Anti-aliasing za pitch nagore, WSOLA poravnanje zrna i freeze bez klikova (iz v1.1).
+
+Testovi su dio projekta:
+```
+cmake -B build -DCMAKE_BUILD_TYPE=Release -DCESTITKA_PLUGIN_TESTS=ON
+cmake --build build --config Release
+ctest --test-dir build -C Release                         # DSP engine
+build/CestitkaPluginTest_artefacts/Release/CestitkaPluginTest   # plugin: presets, MIDI, mono/stereo, filteri, sync, RT safety
+```
+
+---
+
+## Build
+
+Potrebno: CMake ≥ 3.22, Git i kompajler (Windows: Visual Studio 2022 · macOS: Xcode · Linux: build-essential +
+`libasound2-dev libx11-dev libxcomposite-dev libxcursor-dev libxext-dev libxinerama-dev libxrandr-dev libxrender-dev libfreetype6-dev libfontconfig1-dev`).
+
+```
 cmake -B build -DCMAKE_BUILD_TYPE=Release
 cmake --build build --config Release
 ```
+JUCE 8 se preuzme automatski (ili `-DJUCE_DIR=/putanja/do/JUCE`). Rezultati su u `build/Cestitka_artefacts/Release/`
+(na Mac-u i `build/CestitkaMidi_artefacts/Release/AU/Cestitka MIDI.component`).
 
-JUCE 8 se automatski preuzme pri prvom pokretanju. Ako ga već imaš: `-DJUCE_DIR=/putanja/do/JUCE`.
+**GitHub:** svaki push pokreće `.github/workflows/build.yml`: build za Windows, macOS i Linux, testovi, pluginval,
+auval i paketi pod *Actions → Artifacts*. Instalacija: `INSTALL.md`.
 
-Gotov plugin je u `build/Cestitka_artefacts/Release/`:
-- `VST3/Cestitka.vst3`: kopiraj u
-  - Windows: `C:\Program Files\Common Files\VST3\`
-  - macOS: `~/Library/Audio/Plug-Ins/VST3/`
-  - Linux: `~/.vst3/`
-- `AU/Cestitka.component` (samo macOS): `~/Library/Audio/Plug-Ins/Components/`
-- `Standalone/`: samostalna aplikacija za brzo isprobavanje bez DAW-a
-
-Test DSP engine-a: `ctest --test-dir build -C Release`
-
-### Gotove Windows i macOS verzije preko GitHub-a (bez instaliranja alata)
-
-1. Napravi besplatan nalog na **github.com** i prijavi se.
-2. Gore desno **+ → New repository**, ime npr. `chestitka`, izaberi **Public** (neograničeno besplatnih build minuta;
-   Private takođe radi, ali macOS build troši besplatne minute brže) i klikni **Create repository**.
-3. Na stranici novog repozitorijuma klikni **uploading an existing file** i prevuci **sav sadržaj** foldera `Cestitka`
-   (ne sam folder, nego ono što je u njemu). Mora biti uključen i skriveni folder **`.github`**:
-   - Mac: u Finder-u pritisni **⌘⇧.** (Cmd+Shift+tačka) da se pokažu skriveni folderi.
-   - Windows: u File Explorer-u *View → Show → Hidden items*.
-   Zatim klikni **Commit changes**.
-4. Otvori karticu **Actions**. Build kreće sam (ako GitHub pita, klikni *I understand my workflows, go ahead and enable them*).
-   Traje oko 10–20 minuta.
-5. Kad run dobije zelenu kvačicu, klikni na njega i dole, pod **Artifacts**, preuzmi
-   **CHESTITKA-Windows** ili **CHESTITKA-macOS**.
-6. Instaliraj po uputstvu iz `INSTALL.md` (nalazi se i unutar preuzetog paketa).
-
-Svaki sljedeći put kad promijeniš kod i ponovo ga postaviš, GitHub automatski napravi nove verzije.
-
-> Napomena: u listi pluginova u DAW-u ime je **Cestitka** (bez kvačice), a na samoj pedali piše **Čestitka**.
-> To je namjerno: VST3 alat koji pravi `moduleinfo.json` kvari slovo „Č", pa neki hostovi plugin ne bi učitali.
+U DAW listi plugin se zove **Cestitka** (ASCII ime: VST3 alat za `moduleinfo.json` kvari slova sa kvačicama).
 
 ---
 
 ## Struktura
 
 ```
-Source/GranularEngine.h      DSP: granularni engine (čist C++, bez JUCE-a, testiran)
-Source/PluginProcessor.*     parametri, preset-i, miks, bypass, tempo sync
-Source/PluginEditor.*        GUI: pedala, dugmad, footswitch-evi, LED
-Source/PedalLookAndFeel.*    crtanje antracit kućišta i potenciometara
-tests/engine_test.cpp        testovi: svi modovi × feedback tipovi, stabilnost, tačnost pitcha, freeze
-Resources/                   fontovi Inter i Syne (SIL OFL 1.1), logo.png
+Source/GranularEngine.h      granularni engine (C++ bez JUCE-a): zrna, WSOLA, anti-alias, freeze, feedback
+Source/WetFilters.h          LO CUT / HI CUT (TPT SVF)
+Source/PluginProcessor.*     parametri, MONO/STEREO, sync, miks, bypass, MIDI, stanje
+Source/MidiControl.h         MIDI learn tabela i opcije (lock-free)
+Source/Presets.*             fabrički preseti i USER banka
+Source/PluginEditor.*        GUI 1100 × 760 (zoom 50–150 %)
+Source/PedalLookAndFeel.*    knobovi, fontovi, boje
+tests/engine_test.cpp        DSP: modovi, stabilnost, pitch, freeze, klikovi, aliasing
+tests/plugin_test.cpp        plugin: preseti, MIDI learn, mono/stereo, filteri, sync, sample rate-ovi, alokacije
+tests/snapshot.cpp           alat za snimke GUI-ja (razvoj)
+Resources/                   fontovi Inter i Montserrat (SIL OFL 1.1), logo.png
 ```
 
 ## Licence
-- **JUCE 8**: AGPLv3 ili komercijalna licenca (besplatni „Starter" plan za prihod do 50.000 $ godišnje).
-  Ako plugin prodaješ ili dijeliš kao zatvoreni kod, treba ti JUCE licenca. Vidi juce.com/get-juce.
-- **Inter** i **Syne** fontovi: SIL Open Font License 1.1 (`Resources/Inter-LICENSE.txt`, `Resources/Syne-LICENSE.txt`).
-- fiftyONE³ logo pripada vlasniku.
-- „Red Panda" i „Particle" su zaštitni znaci svojih vlasnika; Čestitka nije povezana sa njima.
+- **JUCE 8**: AGPLv3 ili komercijalna licenca (besplatni „Starter" plan do 50.000 $ prihoda godišnje).
+  Za prodaju ili dijeljenje sa zatvorenim kodom treba JUCE licenca.
+- **Inter** i **Montserrat**: SIL Open Font License 1.1 (`Resources/*-LICENSE.txt`).
+- fiftyONE³ logo pripada vlasniku. „Red Panda" i „Particle" su zaštitni znaci svojih vlasnika; CHESTITKA! nije povezana sa njima.

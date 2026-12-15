@@ -5,23 +5,40 @@ using namespace juce;
 
 PedalLookAndFeel::PedalLookAndFeel()
 {
-    light    = Typeface::createSystemTypefaceFor (BinaryData::InterDisplayLight_otf, BinaryData::InterDisplayLight_otfSize);
     medium   = Typeface::createSystemTypefaceFor (BinaryData::InterMedium_otf,       BinaryData::InterMedium_otfSize);
     semibold = Typeface::createSystemTypefaceFor (BinaryData::InterSemiBold_otf,     BinaryData::InterSemiBold_otfSize);
-    syneBold    = Typeface::createSystemTypefaceFor (BinaryData::SyneExtraBold_ttf, BinaryData::SyneExtraBold_ttfSize);
-    syneRegular = Typeface::createSystemTypefaceFor (BinaryData::SyneRegular_ttf,   BinaryData::SyneRegular_ttfSize);
+    mBold    = Typeface::createSystemTypefaceFor (BinaryData::MontserratExtraBold_ttf, BinaryData::MontserratExtraBold_ttfSize);
+    mRegular = Typeface::createSystemTypefaceFor (BinaryData::MontserratRegular_ttf,   BinaryData::MontserratRegular_ttfSize);
+    mSemi    = Typeface::createSystemTypefaceFor (BinaryData::MontserratSemiBold_ttf,  BinaryData::MontserratSemiBold_ttfSize);
 
     setDefaultSansSerifTypeface (medium);
     setColour (Slider::textBoxTextColourId, Palette::silkscreen);
-    setColour (TooltipWindow::backgroundColourId, Colour (0xf01a1b1d));
-    setColour (TooltipWindow::textColourId, Palette::silkscreen);
-    setColour (TooltipWindow::outlineColourId, Colour (0x33ffffff));
+
+    // dark menus and dialogs
+    setColour (PopupMenu::backgroundColourId,            Colour (0xff1d1e20));
+    setColour (PopupMenu::textColourId,                  Palette::silkscreen);
+    setColour (PopupMenu::headerTextColourId,            Palette::accent);
+    setColour (PopupMenu::highlightedBackgroundColourId, Palette::accent.withAlpha (0.85f));
+    setColour (PopupMenu::highlightedTextColourId,       Colour (0xff141414));
+    setColour (AlertWindow::backgroundColourId,          Colour (0xff232427));
+    setColour (AlertWindow::textColourId,                Palette::silkscreen);
+    setColour (AlertWindow::outlineColourId,             Colour (0xff3c3f44));
+    setColour (TextEditor::backgroundColourId,           Colour (0xff18191b));
+    setColour (TextEditor::textColourId,                 Colours::white);
+    setColour (TextEditor::outlineColourId,              Colour (0xff3c3f44));
+    setColour (TextEditor::focusedOutlineColourId,       Palette::accent);
+    setColour (TextEditor::highlightColourId,            Palette::accent.withAlpha (0.4f));
+    setColour (TextButton::buttonColourId,               Colour (0xff2c2e32));
+    setColour (TextButton::textColourOffId,              Palette::silkscreen);
+    setColour (CaretComponent::caretColourId,            Palette::accent);
 }
 
-Font PedalLookAndFeel::titleFont (float h) const { return Font (FontOptions (light).withHeight (h)); }
+Font PedalLookAndFeel::getPopupMenuFont() { return valueFont (14.0f); }
+
 Font PedalLookAndFeel::labelFont (float h) const { return Font (FontOptions (semibold).withHeight (h)).withExtraKerningFactor (0.14f); }
-Font PedalLookAndFeel::brandBold (float h) const    { return Font (FontOptions (syneBold).withHeight (h)); }
-Font PedalLookAndFeel::brandRegular (float h) const { return Font (FontOptions (syneRegular).withHeight (h)); }
+Font PedalLookAndFeel::brandBold (float h) const    { return Font (FontOptions (mBold).withHeight (h)); }
+Font PedalLookAndFeel::brandRegular (float h) const { return Font (FontOptions (mRegular).withHeight (h)); }
+Font PedalLookAndFeel::brandSemi (float h) const    { return Font (FontOptions (mSemi).withHeight (h)); }
 Font PedalLookAndFeel::valueFont (float h) const { return Font (FontOptions (medium).withHeight (h)).withExtraKerningFactor (0.04f); }
 
 //==============================================================================
@@ -100,7 +117,7 @@ void PedalLookAndFeel::drawRotarySlider (Graphics& g, int x, int y, int w, int h
     drawTicks (g, c, r, steps, a0, a1);
     drawKnob (g, c, r, a0 + pos * (a1 - a0));
 
-    if (s.isMouseOverOrDragging())
+    if (s.isMouseButtonDown())   // highlight only while turning (no hover effects)
     {
         g.setColour (Palette::accent.withAlpha (0.5f));
         g.drawEllipse (c.x - r * 1.06f, c.y - r * 1.06f, r * 2.12f, r * 2.12f, 1.2f);

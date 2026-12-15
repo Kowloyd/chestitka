@@ -1,58 +1,68 @@
 # CHESTITKA! — instalacija
 
 U paketu su:
-- **Cestitka.vst3**: plugin za DAW (Ableton, Cubase, Reaper, FL Studio, Studio One, Bitwig...)
-- **Cestitka.component**: Audio Unit, samo za Mac (Logic Pro, GarageBand)
-- **Cestitka.app / Cestitka.exe**: samostalna aplikacija, radi bez DAW-a (za brzo isprobavanje sa gitarom)
+- **Cestitka.vst3**: plugin za DAW (Ableton, Cubase, Reaper, FL Studio, Studio One, Bitwig...), prima i šalje MIDI
+- **Cestitka.component** (samo Mac): Audio Unit, običan Audio FX za Logic Pro / GarageBand
+- **Cestitka MIDI.component** (samo Mac): ista CHESTITKA! kao Logic-ov „MIDI-controlled effect", za MIDI LEARN
+  i Program Change u Logic-u (vidi dolje)
+- **Cestitka.app / Cestitka.exe**: samostalna aplikacija, radi bez DAW-a
 
-U DAW-u se plugin zove **Cestitka** (proizvođač „Cestitka Audio"), kategorija Delay.
+U DAW-u traži **Cestitka** (proizvođač „Cestitka Audio"), kategorija Delay.
+
+---
+
+## macOS (Apple Silicon M1–M5 i Intel)
+
+1. Dupli klik na preuzeti ZIP da se raspakuje.
+2. Finder → **Go → Go to Folder...** (⇧⌘G) → upiši `~/Library/Audio/Plug-Ins/` i Enter.
+3. Kopiraj:
+   - **Cestitka.vst3** u folder `VST3`
+   - **Cestitka.component** i **Cestitka MIDI.component** u folder `Components`
+
+   Ako neki folder ne postoji, napravi ga.
+4. Otvori **Terminal** (Applications → Utilities) i nalijepi, pa Enter:
+   ```
+   xattr -dr com.apple.quarantine ~/Library/Audio/Plug-Ins/VST3/Cestitka.vst3 ~/Library/Audio/Plug-Ins/Components/Cestitka.component ~/Library/Audio/Plug-Ins/Components/"Cestitka MIDI.component"
+   ```
+   Bez ovoga macOS blokira plugin, jer nije notarizovan kod Apple-a.
+5. **Logic Pro**: *Logic Pro → Settings → Plug-in Manager*, označi Cestitka i klikni *Reset & Rescan Selection*.
+   Ostali DAW-ovi: pokreni rescan pluginova.
+
+### Logic Pro: koju verziju koristiti
+- **Cestitka** (Audio FX): ubaci je na gitarski kanal u bilo koji Audio FX slot. Sve radi: preseti, MONO/STEREO,
+  SYNC sa tempom projekta i automatizacija. Za MIDI kontroler koristi Logic-ov *Learn Assignment*.
+- **Cestitka MIDI**: kad želiš ugrađeni MIDI LEARN, Program Change ili MIDI OUT:
+  1. Napravi novi **Software Instrument** kanal.
+  2. U **Instrument** slot izaberi *AU MIDI-controlled Effects → Cestitka Audio → Cestitka MIDI*.
+  3. U prozoru plugina, gore desno, u meniju **Side Chain** izaberi gitarski kanal (ili ulaz audio kartice).
+  4. MIDI kontroler šalji na taj instrument kanal (izaberi ga u tracks listi).
+
+  Gitarski kanal tada utišaj ili mu isključi izlaz, da ne čuješ gitaru dva puta.
+
+### Samostalna aplikacija (Mac)
+Prevuci **Cestitka.app** u Applications, pa u Terminalu: `xattr -dr com.apple.quarantine /Applications/Cestitka.app`
 
 ---
 
 ## Windows
 
-1. Raspakuj preuzeti ZIP.
-2. Kopiraj folder **Cestitka.vst3** u:
-   ```
-   C:\Program Files\Common Files\VST3\
-   ```
-   (Windows će tražiti administratorsku dozvolu: klikni *Continue*.)
-3. Otvori DAW i pokreni skeniranje pluginova (npr. Ableton: *Options → Preferences → Plug-ins → Rescan*;
-   Reaper: *Options → Preferences → VST → Re-scan*; FL Studio: *Options → Manage plugins → Find plugins*).
-4. Ako Windows prikaže „Windows protected your PC" kad pokrećeš **Cestitka.exe**:
-   *More info → Run anyway*. (Plugin nije potpisan komercijalnim sertifikatom; to je normalno za sopstvene buildove.)
-
-## macOS
-
-1. Raspakuj preuzeti ZIP (dupli klik).
-2. Otvori Finder → meni **Go → Go to Folder...** (⇧⌘G) i upiši:
-   ```
-   ~/Library/Audio/Plug-Ins/
-   ```
-3. Kopiraj:
-   - **Cestitka.vst3** u folder `VST3`
-   - **Cestitka.component** u folder `Components` (za Logic / GarageBand)
-4. **Važno:** macOS blokira pluginove preuzete sa interneta koji nisu notarizovani kod Apple-a.
-   Otvori **Terminal** (Applications → Utilities) i nalijepi:
-   ```
-   xattr -dr com.apple.quarantine ~/Library/Audio/Plug-Ins/VST3/Cestitka.vst3 ~/Library/Audio/Plug-Ins/Components/Cestitka.component
-   ```
-   Za samostalnu aplikaciju (ako je koristiš):
-   ```
-   xattr -dr com.apple.quarantine /putanja/do/Cestitka.app
-   ```
-   (Najlakše: otkucaj `xattr -dr com.apple.quarantine ` pa prevuci aplikaciju u Terminal prozor.)
-5. Logic Pro: ako se plugin ne pojavi, otvori *Logic Pro → Settings → Plug-in Manager* i klikni *Reset & Rescan Selection*.
-   Ostali DAW-ovi: rescan pluginova u podešavanjima.
-
-Radi na Intel i Apple Silicon (M1/M2/M3/M4) Mac-ovima, macOS 10.13 ili noviji.
+1. Raspakuj ZIP.
+2. Kopiraj folder **Cestitka.vst3** u `C:\Program Files\Common Files\VST3\` (potvrdi administratorsku dozvolu).
+3. U DAW-u pokreni rescan pluginova:
+   - Ableton: *Options → Preferences → Plug-ins → Rescan*
+   - Reaper: *Options → Preferences → VST → Re-scan*
+   - FL Studio: *Options → Manage plugins → Find plugins*
+4. Ako za **Cestitka.exe** Windows prikaže „Windows protected your PC": *More info → Run anyway*.
 
 ---
 
 ## Samostalna aplikacija (bez DAW-a)
-Pokreni **Cestitka.exe** / **Cestitka.app**, pa u **Options → Audio/MIDI Settings** izaberi zvučnu karticu,
-ulaz (gitara) i izlaz. Gornja traka „Audio input is muted" se gasi klikom na *Settings*, pa isključi *Mute audio input*.
-Koristi slušalice, da ne nastane mikrofonija.
+*Options → Audio/MIDI Settings*: izaberi zvučnu karticu, ulaz (gitara) i izlaz, pa MIDI ulaz i izlaz ako ih
+koristiš. Traka „Audio input is muted" nestaje kad u *Settings* isključiš *Mute audio input*. Koristi slušalice.
+
+## Gdje su moji preseti
+`Documents/fiftyONE3/CHESTITKA/Presets/`: svaki preset je jedan `.chestitka` fajl. Kopiraj ih na drugi računar
+u isti folder i pojaviće se u USER banci.
 
 ## Deinstalacija
-Obriši **Cestitka.vst3** (i **Cestitka.component** na Mac-u) iz foldera u koji si ih kopirao.
+Obriši `Cestitka.vst3` i, na Mac-u, `Cestitka.component` i `Cestitka MIDI.component` iz foldera u koje si ih kopirao.
